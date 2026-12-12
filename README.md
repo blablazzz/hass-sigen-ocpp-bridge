@@ -8,9 +8,10 @@ Home Assistant acts as a *virtual charge point*. It reads the sessions from the 
 
 | Entity | Meaning |
 |---|---|
+| `switch.ocpp_bridge_ocpp_connection` | Turns the connection to the backend off and on. See below. |
 | `binary_sensor.ocpp_bridge_ocpp_connected` | Whether the backend WebSocket is up. Attribute `last_error`. |
 | `sensor.ocpp_bridge_meter_register` | The lifetime register as CircleLink sees it, open session included (kWh). |
-| `sensor.ocpp_bridge_session_energy_reported` | Energy of the open session (kWh). |
+| `sensor.ocpp_bridge_session_energy_reported` | Energy of the open session (kWh); 0 while a session is not being reported. |
 | `sensor.ocpp_bridge_last_session` | Energy of the last finished session. Attributes: start, end, meter_start, meter_stop, transaction_id. |
 | `sensor.ocpp_bridge_connector_status` | Available / Preparing / Charging / SuspendedEV / Finishing. |
 | `sensor.ocpp_bridge_queued_messages` | Messages waiting to be sent (diagnostic). |
@@ -38,6 +39,14 @@ Repair issues appear in **Settings → System → Repairs** when:
    - **Starting meter reading:** CircleLink's last Meter end.
 4. Check that `OCPP connected` turns on, and that CircleLink shows the station **Online**. CircleLink may first answer the connection with "Pending" and then ask the bridge to connect again; the bridge does so straight away.
 5. Do a short test charge. Compare the kWh CircleLink records with the V2C session energy and `Last session`.
+
+### The OCPP connection switch
+
+Off, the bridge closes the connection to the backend and doesn't reconnect, also after a restart, until you switch it on again.
+- **A charge that starts while it is off is never reported.** That way nothing is counted twice if the charger's own OCPP reports it meanwhile. The meter register still moves on by that charge's energy, so the next reported session starts from the charger's real total.
+- A charge already reported as started is still closed: its StopTransaction is sent once the switch is back on. Meter values are not queued while off.
+- A charge whose start was still waiting for the backend's remote start is dropped, as if it had started while off.
+- No "can't connect" repair is raised while the switch is off.
 
 ## Rollback
 

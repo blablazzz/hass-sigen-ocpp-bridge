@@ -8,7 +8,7 @@ from homeassistant.core import HomeAssistant
 
 from .bridge import OcppBridge
 
-PLATFORMS = [Platform.BINARY_SENSOR, Platform.SENSOR]
+PLATFORMS = [Platform.BINARY_SENSOR, Platform.SENSOR, Platform.SWITCH]
 
 type OcppBridgeConfigEntry = ConfigEntry[OcppBridge]
 

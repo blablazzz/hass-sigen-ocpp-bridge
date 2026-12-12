@@ -50,7 +50,7 @@ class SessionEnergySensor(_EnergySensor):
 
     @property
     def native_value(self) -> float:
-        return self.bridge.tracker.energy_kwh
+        return 0.0 if self.bridge.session_unreported else self.bridge.tracker.energy_kwh
 
 
 class LastSessionSensor(_EnergySensor):

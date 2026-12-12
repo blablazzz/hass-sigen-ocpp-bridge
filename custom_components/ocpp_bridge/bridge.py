@@ -105,6 +105,10 @@ class OcppBridge:
         self._session_meter_start: int | None = None
         self._session_started_at: str | None = None
         self._tx_ids: dict[str, int] = {}
+        # Off: no connection to the backend, and sessions that start meanwhile
+        # are not reported (the charger's own OCPP may report them instead).
+        self._enabled = True
+        self._session_unreported = False
         # A session's StartTransaction waits for CircleLink's remote start.
         self._pending_start: dict[str, Any] | None = None
         self._pending_until: datetime | None = None
@@ -132,6 +136,8 @@ class OcppBridge:
         until = data.get("pending_until")
         self._pending_until = dt_util.parse_datetime(until) if until else None
         self._session_id_tag = data.get("session_id_tag")
+        self._enabled = data.get("enabled", True)
+        self._session_unreported = data.get("session_unreported", False)
 
         self.link = OcppLink(
             async_get_clientsession(self.hass),
@@ -148,7 +154,8 @@ class OcppBridge:
             on_remote_start=self._on_remote_start,
             config=data.get("link_config"),
         )
-        self.link.start()
+        if self._enabled:
+            self.link.start()
         self._unsubs.append(
             async_track_state_change_event(self.hass, list(self._entities.values()), self._on_state_event)
         )
@@ -177,6 +184,36 @@ class OcppBridge:
     def register_kwh(self) -> float:
         """The register as CircleLink sees it right now, open session included."""
         return self.register.reading(self.tracker.energy_kwh) / 1000
+
+    @property
+    def enabled(self) -> bool:
+        return self._enabled
+
+    @property
+    def session_unreported(self) -> bool:
+        """A session is open that started while the switch was off."""
+        return self._session_unreported
+
+    async def async_set_enabled(self, enabled: bool) -> None:
+        """The OCPP connection switch."""
+        if enabled == self._enabled:
+            return
+        self._enabled = enabled
+        if enabled:
+            self.link.start()
+        else:
+            if self._pending_start is not None:
+                # Nothing of this session has been sent: leave it unreported.
+                self._pending_start = None
+                self._pending_until = None
+                self._session_ref = None
+                self._session_meter_start = None
+                self._session_started_at = None
+                self._session_unreported = True
+            await self.link.stop()
+            ir.async_delete_issue(self.hass, DOMAIN, self._issue_id(ISSUE_OFFLINE))
+            _LOGGER.info("OCPP connection switched off; sessions that start now are not reported")
+        self._changed(urgent=True)
 
     # Actions from the options flow
 
@@ -222,7 +259,8 @@ class OcppBridge:
             self._changed(urgent=True)
         interval = self.link.config["MeterValueSampleInterval"]
         if (
-            self.tracker.active
+            self._enabled
+            and self.tracker.active
             and self._session_ref
             and self._pending_start is None
             and (self._last_meter_at is None or (now - self._last_meter_at).total_seconds() >= interval)
@@ -267,6 +305,10 @@ class OcppBridge:
         self.entry.async_create_background_task(self.hass, self.link.send_status(status), "ocpp_bridge status")
 
     def _start_session(self, event: SessionStarted) -> None:
+        self._session_unreported = not self._enabled
+        if self._session_unreported:
+            _LOGGER.info("A session started while the OCPP connection is off; it will not be reported")
+            return
         self._session_ref = uuid.uuid4().hex
         self._session_meter_start = self.register.start_value()
         self._session_started_at = _iso(event.ts)
@@ -298,6 +340,12 @@ class OcppBridge:
         self._changed(urgent=True)
 
     def _end_session(self, event: SessionEnded) -> None:
+        if self._session_unreported:
+            # The charger's meter still moved on: keep the register in step with it.
+            self._session_unreported = False
+            meter_stop = self.register.commit(event.energy_kwh)
+            _LOGGER.info("Unreported session ended: %.3f kWh, register now %d Wh", event.energy_kwh, meter_stop)
+            return
         if self._session_ref is None:
             _LOGGER.warning("A session ended that was never reported as started; %.3f kWh not sent", event.energy_kwh)
             return
@@ -390,6 +438,8 @@ class OcppBridge:
         self._changed()
 
     def _check_offline(self, now: datetime) -> None:
+        if not self._enabled:
+            return
         since = self.link.offline_since
         if since is not None and now - since >= OFFLINE_REPAIR_AFTER:
             ir.async_create_issue(
@@ -458,6 +508,8 @@ class OcppBridge:
             "pending_start": self._pending_start,
             "pending_until": _iso(self._pending_until) if self._pending_until else None,
             "session_id_tag": self._session_id_tag,
+            "enabled": self._enabled,
+            "session_unreported": self._session_unreported,
             "link_config": self.link.config,
         }
 

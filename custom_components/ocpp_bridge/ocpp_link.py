@@ -236,6 +236,8 @@ class OcppLink:
 
     def start(self) -> None:
         _FRAMES_LOGGER.addFilter(self._log_filter)
+        if not self.connected:
+            self.offline_since = datetime.now(UTC)  # a restart begins its own offline count
         self._task = asyncio.get_running_loop().create_task(self._run(), name="ocpp_bridge link")
 
     async def stop(self) -> None:
@@ -244,6 +246,7 @@ class OcppLink:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         self._task = None
+        self._cp = None
         if self._ws is not None and not self._ws.closed:
             await self._ws.close()
         _FRAMES_LOGGER.removeFilter(self._log_filter)

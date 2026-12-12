@@ -89,6 +89,11 @@
         "name": "OCPP connected"
       }
     },
+    "switch": {
+      "ocpp_connection": {
+        "name": "OCPP connection"
+      }
+    },
     "sensor": {
       "meter_register": {
         "name": "Meter register"

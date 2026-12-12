@@ -14,9 +14,10 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.util import dt as dt_util
 
-from custom_components.ocpp_bridge.const import DOMAIN
+from custom_components.ocpp_bridge.const import DOMAIN, ISSUE_OFFLINE
 from custom_components.ocpp_bridge.diagnostics import async_get_config_entry_diagnostics
 
 from .conftest import CHARGING, CONNECTED, ENERGY, POWER, STATION, entry_data, set_source
@@ -150,6 +151,132 @@ async def test_waiting_start_survives_restart(
     await csms.wait_for(lambda: csms.of("StartTransaction"))
     await hass.async_block_till_done()
     assert [p["id_tag"] for p in csms.of("StartTransaction")] == [STATION]
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+SWITCH = "switch.ocpp_bridge_ocpp_connection"
+
+
+async def set_switch(hass: HomeAssistant, on: bool) -> None:
+    await hass.services.async_call("switch", "turn_on" if on else "turn_off", {"entity_id": SWITCH}, blocking=True)
+    await hass.async_block_till_done()
+
+
+async def test_switch_disconnects_and_reconnects(
+    hass: HomeAssistant, enable_custom_integrations: None, csms: Csms
+) -> None:
+    set_source(hass, connected=False)
+    entry = await setup_bridge(hass, csms)
+    assert hass.states.get(SWITCH).state == "on"
+
+    await set_switch(hass, False)
+    assert hass.states.get(SWITCH).state == "off"
+    assert not entry.runtime_data.link.connected
+    await csms.wait_for(lambda: csms.cp is None)  # the backend saw the connection close
+    tick(entry, 31 * 60)
+    await hass.async_block_till_done()
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, f"{ISSUE_OFFLINE}_{entry.entry_id}")
+    assert issue is None  # switched off on purpose: no "can't connect" repair
+
+    await set_switch(hass, True)
+    await csms.wait_for(lambda: entry.runtime_data.link.connected)
+    assert csms.connections == 2
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_session_while_switched_off_is_not_reported(
+    hass: HomeAssistant, enable_custom_integrations: None, csms: Csms
+) -> None:
+    set_source(hass, connected=False)
+    entry = await setup_bridge(hass, csms)
+    bridge = entry.runtime_data
+    await set_switch(hass, False)
+
+    set_source(hass, connected=True, charging=True, energy=0.0, power=3.0)
+    set_source(hass, connected=True, charging=True, energy=1.5, power=3.0)
+    tick(entry, 61)
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.ocpp_bridge_session_energy_reported").state == "0.0"
+    set_source(hass, connected=False)
+    tick(entry, 125)
+    await hass.async_block_till_done()
+    # The charger's own meter moved on, so the register follows it.
+    assert bridge.register.value_wh == 555772 + 1500
+
+    await set_switch(hass, True)
+    await csms.wait_for(lambda: bridge.link.connected)
+    await asyncio.sleep(0.2)
+    assert not any(csms.of(a) for a in ("StartTransaction", "MeterValues", "StopTransaction"))
+
+    set_source(hass, connected=True)  # the next session is reported from there
+    await csms.wait_for(lambda: csms.of("StartTransaction"))
+    assert csms.of("StartTransaction")[0]["meter_start"] == 557272
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_reported_session_is_closed_after_switching_back_on(
+    hass: HomeAssistant, enable_custom_integrations: None, csms: Csms
+) -> None:
+    set_source(hass, connected=False)
+    entry = await setup_bridge(hass, csms)
+    bridge = entry.runtime_data
+    set_source(hass, connected=True)
+    await csms.wait_for(lambda: csms.of("StartTransaction"))
+    await csms.wait_for(lambda: len(bridge.outbox) == 0)
+
+    await set_switch(hass, False)
+    set_source(hass, connected=True, charging=True, energy=2.0, power=3.0)
+    tick(entry, 400)
+    set_source(hass, connected=False)
+    tick(entry, 125)
+    await hass.async_block_till_done()
+    assert not csms.of("StopTransaction")
+    assert not csms.of("MeterValues")  # no samples pile up while off
+
+    await set_switch(hass, True)
+    await csms.wait_for(lambda: csms.of("StopTransaction"))
+    stop = csms.of("StopTransaction")[0]
+    assert (stop["transaction_id"], stop["meter_stop"]) == (1, 557772)
+    assert not csms.of("MeterValues")  # none were queued while off either
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_switching_off_drops_a_start_not_yet_sent(
+    hass: HomeAssistant, enable_custom_integrations: None, csms: Csms
+) -> None:
+    csms.remote_start_tag = None
+    set_source(hass, connected=False)
+    entry = await setup_bridge(hass, csms)
+    bridge = entry.runtime_data
+    set_source(hass, connected=True)
+    await csms.wait_for(lambda: "Preparing" in connector_story(csms))
+
+    await set_switch(hass, False)
+    await set_switch(hass, True)
+    await csms.wait_for(lambda: bridge.link.connected)
+    tick(entry, 31)
+    set_source(hass, connected=True, charging=True, energy=0.5, power=3.0)
+    set_source(hass, connected=False)
+    tick(entry, 125)
+    await hass.async_block_till_done()
+    await asyncio.sleep(0.2)
+    assert not csms.of("StartTransaction")
+    assert not csms.of("StopTransaction")
+    assert bridge.register.value_wh == 555772 + 500
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_switch_off_survives_restart(hass: HomeAssistant, enable_custom_integrations: None, csms: Csms) -> None:
+    set_source(hass, connected=False)
+    entry = await setup_bridge(hass, csms)
+    await set_switch(hass, False)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    await asyncio.sleep(0.2)
+    assert hass.states.get(SWITCH).state == "off"
+    assert csms.connections == 1
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 

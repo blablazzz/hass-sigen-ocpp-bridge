@@ -17,6 +17,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: OcppBri
     bridge = entry.runtime_data
     return {
         "entry": async_redact_data(entry.as_dict(), TO_REDACT),
+        "enabled": bridge.enabled,
         "connected": bridge.link.connected,
         "last_error": bridge.link.last_error,
         "link_config": bridge.link.config,
