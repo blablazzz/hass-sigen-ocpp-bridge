@@ -33,7 +33,7 @@ Repair issues appear in **Settings → System → Repairs** when:
 3. In Home Assistant, go to **Settings → Devices & services → Add integration → OCPP Bridge**:
    - **OCPP URL:** `wss://ocpp.circlelink.app/` (the default).
    - **Charger ID:** as shown in the CircleLink app.
-   - **CircleLink station name:** exactly as the app shows it, at most 20 characters. It is sent as the idTag of every session; CircleLink matches sessions to the station by it. If the name is longer, rename the station in the app first.
+   - **CircleLink station name:** exactly as the app shows it, at most 20 characters. It is a fallback: when the car is plugged in, CircleLink starts the session itself with an idTag of its own, and the bridge uses that one. The station name is sent only if no such start arrives within 30 s. If the name is longer, rename the station in the app first.
    - The V2C entities are pre-filled. Check them.
    - **Starting meter reading:** CircleLink's last Meter end.
 4. Check that `OCPP connected` turns on, and that CircleLink shows the station **Online**. CircleLink may first answer the connection with "Pending" and then ask the bridge to connect again; the bridge does so straight away.

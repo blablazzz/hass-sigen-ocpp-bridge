@@ -137,8 +137,19 @@ class _ChargePoint(ChargePoint):
         self._link.spawn(self._link.drop_connection())
 
     @on(Action.remote_start_transaction)
-    def on_remote_start(self, **_: Any) -> call_result.RemoteStartTransaction:
-        return call_result.RemoteStartTransaction(status=RemoteStartStopStatus.rejected)
+    def on_remote_start(
+        self, id_tag: str, connector_id: int | None = None, **_: Any
+    ) -> call_result.RemoteStartTransaction:
+        # Accepted only while a plugged-in session waits for its start.
+        accepted = connector_id in (None, 1) and self._link.can_remote_start()
+        status = RemoteStartStopStatus.accepted if accepted else RemoteStartStopStatus.rejected
+        return call_result.RemoteStartTransaction(status=status)
+
+    @after(Action.remote_start_transaction)
+    def after_remote_start(self, id_tag: str, connector_id: int | None = None, **_: Any) -> None:
+        # After the reply, so StartTransaction follows it as on a real charger.
+        if connector_id in (None, 1) and self._link.can_remote_start():
+            self._link.on_remote_start(id_tag)
 
     @on(Action.remote_stop_transaction)
     def on_remote_stop(self, **_: Any) -> call_result.RemoteStopTransaction:
@@ -181,6 +192,8 @@ class OcppLink:
         on_change: Callable[[], None],
         on_ack: Callable[[QueuedMessage, Any], None],
         on_set_aside: Callable[[QueuedMessage], None],
+        can_remote_start: Callable[[], bool] = lambda: False,
+        on_remote_start: Callable[[str], None] = lambda id_tag: None,
         config: dict[str, int] | None = None,
         secrets: tuple[str | None, ...] = (),
         response_timeout: float = 30,
@@ -201,6 +214,8 @@ class OcppLink:
         self._on_change = on_change
         self._on_ack = on_ack
         self._on_set_aside = on_set_aside
+        self.can_remote_start = can_remote_start
+        self.on_remote_start = on_remote_start
         self.config: dict[str, int] = {**DEFAULT_CONFIG, **(config or {})}
         self._response_timeout = response_timeout
         self._retry_interval = retry_interval

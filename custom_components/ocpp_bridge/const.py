@@ -18,6 +18,9 @@ DEFAULT_URL = "wss://ocpp.circlelink.app/"
 
 STORAGE_VERSION = 1
 TICK_INTERVAL = timedelta(seconds=5)
+# CircleLink starts each session itself: about 2 s after a Preparing status it
+# sends RemoteStartTransaction with an idTag of its own. Wait this long for it.
+REMOTE_START_WAIT = timedelta(seconds=30)
 OFFLINE_REPAIR_AFTER = timedelta(minutes=30)
 METER_VALUES_KEEP = 120  # newest MeterValues kept per outage, about two hours
 

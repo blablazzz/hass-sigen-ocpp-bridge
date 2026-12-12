@@ -34,6 +34,7 @@ from .const import (
     ISSUE_UNDER_REPORTED,
     METER_VALUES_KEEP,
     OFFLINE_REPAIR_AFTER,
+    REMOTE_START_WAIT,
     STORAGE_VERSION,
     TICK_INTERVAL,
 )
@@ -42,7 +43,16 @@ SAVE_REFRESH = timedelta(minutes=5)
 from .meter import MeterRegister, kwh_to_wh
 from .ocpp_link import OcppLink
 from .outbox import METER, START, STOP, Outbox, QueuedMessage
-from .session import Event as SessionEvent, Reading, SessionEnded, SessionStarted, SessionTracker, StatusChanged
+from .session import (
+    CHARGING,
+    PREPARING,
+    SUSPENDED_EV,
+    Event as SessionEvent,
+    Reading,
+    SessionEnded,
+    SessionStarted,
+    SessionTracker,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -95,6 +105,11 @@ class OcppBridge:
         self._session_meter_start: int | None = None
         self._session_started_at: str | None = None
         self._tx_ids: dict[str, int] = {}
+        # A session's StartTransaction waits for CircleLink's remote start.
+        self._pending_start: dict[str, Any] | None = None
+        self._pending_until: datetime | None = None
+        self._session_id_tag: str | None = None
+        self._last_status: str | None = None
         self._last_meter_at: datetime | None = None
         self._power_kw: float | None = None
         self._saved_tracker: dict[str, Any] | None = None
@@ -113,6 +128,10 @@ class OcppBridge:
         self._session_meter_start = data.get("session_meter_start")
         self._session_started_at = data.get("session_started_at")
         self._tx_ids = dict(data.get("tx_ids", {}))
+        self._pending_start = data.get("pending_start")
+        until = data.get("pending_until")
+        self._pending_until = dt_util.parse_datetime(until) if until else None
+        self._session_id_tag = data.get("session_id_tag")
 
         self.link = OcppLink(
             async_get_clientsession(self.hass),
@@ -120,11 +139,13 @@ class OcppBridge:
             self.entry.data[CONF_CHARGER_ID],
             self._boot_payload(),
             self.outbox,
-            get_status=lambda: self.tracker.status,
+            get_status=self._ocpp_status,
             get_meter_sample=self._meter_sample,
             on_change=self._on_link_change,
             on_ack=self._on_ack,
             on_set_aside=self._on_set_aside,
+            can_remote_start=lambda: self._pending_start is not None,
+            on_remote_start=self._on_remote_start,
             config=data.get("link_config"),
         )
         self.link.start()
@@ -195,10 +216,15 @@ class OcppBridge:
     @callback
     def _on_tick(self, now: datetime) -> None:
         self._process(self.tracker.tick(now))
+        if self._pending_start is not None and (self._pending_until is None or now >= self._pending_until):
+            # No remote start came: start with the configured idTag.
+            self._release_start(self._id_tag)
+            self._changed(urgent=True)
         interval = self.link.config["MeterValueSampleInterval"]
         if (
             self.tracker.active
             and self._session_ref
+            and self._pending_start is None
             and (self._last_meter_at is None or (now - self._last_meter_at).total_seconds() >= interval)
         ):
             sample = self._meter_sample(now)
@@ -221,32 +247,62 @@ class OcppBridge:
                 self._start_session(event)
             elif isinstance(event, SessionEnded):
                 self._end_session(event)
-            elif isinstance(event, StatusChanged):
-                self.entry.async_create_background_task(
-                    self.hass, self.link.send_status(event.status), "ocpp_bridge status"
-                )
+        self._send_status_if_changed()
         self._changed(urgent=any(isinstance(e, (SessionStarted, SessionEnded)) for e in events))
+
+    def _ocpp_status(self) -> str | None:
+        """The connector status as a charger would report it: Preparing until
+        the transaction has started, even if the car already charges."""
+        status = self.tracker.status
+        if self._pending_start is not None and status in (CHARGING, SUSPENDED_EV):
+            return PREPARING
+        return status
+
+    @callback
+    def _send_status_if_changed(self) -> None:
+        status = self._ocpp_status()
+        if status is None or status == self._last_status:
+            return
+        self._last_status = status
+        self.entry.async_create_background_task(self.hass, self.link.send_status(status), "ocpp_bridge status")
 
     def _start_session(self, event: SessionStarted) -> None:
         self._session_ref = uuid.uuid4().hex
         self._session_meter_start = self.register.start_value()
         self._session_started_at = _iso(event.ts)
         self._last_meter_at = event.ts
-        self.outbox.put(
-            START,
-            {
-                "connector_id": 1,
-                "id_tag": self._id_tag,
-                "meter_start": self._session_meter_start,
-                "timestamp": _iso(event.ts),
-            },
-            self._session_ref,
-        )
+        self._session_id_tag = None
+        # Not sent yet: CircleLink answers our Preparing status with a remote
+        # start, and only accepts a start that carries its own idTag.
+        self._pending_start = {
+            "connector_id": 1,
+            "meter_start": self._session_meter_start,
+            "timestamp": _iso(event.ts),
+        }
+        self._pending_until = dt_util.utcnow() + REMOTE_START_WAIT
+
+    def _release_start(self, id_tag: str) -> None:
+        """Queue the waiting StartTransaction with this idTag."""
+        if self._pending_start is None or self._session_ref is None:
+            return
+        self._session_id_tag = id_tag
+        self.outbox.put(START, {**self._pending_start, "id_tag": id_tag}, self._session_ref)
+        self._pending_start = None
+        self._pending_until = None
+
+    @callback
+    def _on_remote_start(self, id_tag: str) -> None:
+        if self._pending_start is None:
+            return
+        self._release_start(id_tag)
+        self._changed(urgent=True)
 
     def _end_session(self, event: SessionEnded) -> None:
         if self._session_ref is None:
             _LOGGER.warning("A session ended that was never reported as started; %.3f kWh not sent", event.energy_kwh)
             return
+        if self._pending_start is not None:
+            self._release_start(self._id_tag)  # the start must go before the stop
         meter_start = self._session_meter_start or self.register.start_value()
         # Advance the register now, not on the reply: the next session's
         # meterStart must not be lower than this meterStop, even if offline.
@@ -258,7 +314,7 @@ class OcppBridge:
                 "meter_stop": meter_stop,
                 "timestamp": _iso(stopped_at),
                 "reason": "EVDisconnected",
-                "id_tag": self._id_tag,
+                "id_tag": self._session_id_tag or self._id_tag,
             },
             self._session_ref,
         )
@@ -284,6 +340,7 @@ class OcppBridge:
         self._session_ref = None
         self._session_meter_start = None
         self._session_started_at = None
+        self._session_id_tag = None
         self._last_meter_at = None
 
     # Link callbacks
@@ -311,6 +368,7 @@ class OcppBridge:
                     translation_key=ISSUE_ID_TAG_REJECTED,
                     translation_placeholders={"status": status},
                 )
+            self._send_status_if_changed()  # Charging goes after the start, as on a charger
         elif message.action == STOP:
             transaction_id = self._tx_ids.pop(message.session_ref, None)
             if self.last_session and self.last_session.get("session_ref") == message.session_ref:
@@ -397,6 +455,9 @@ class OcppBridge:
             "session_meter_start": self._session_meter_start,
             "session_started_at": self._session_started_at,
             "tx_ids": self._tx_ids,
+            "pending_start": self._pending_start,
+            "pending_until": _iso(self._pending_until) if self._pending_until else None,
+            "session_id_tag": self._session_id_tag,
             "link_config": self.link.config,
         }
 

@@ -9,9 +9,13 @@ from typing import Any
 
 from aiohttp import WSMsgType, web
 from ocpp.exceptions import InternalError
-from ocpp.routing import on
-from ocpp.v16 import ChargePoint, call_result
+from ocpp.routing import after, on
+from ocpp.v16 import ChargePoint, call, call_result
 from ocpp.v16.enums import Action
+
+
+# Like the 20-character hex idTag CircleLink sent in its RemoteStartTransaction.
+REMOTE_TAG = "a1b2c3d4e5f60718293a"
 
 
 class _Closed(Exception):
@@ -61,6 +65,17 @@ class CentralChargePoint(ChargePoint):
         self.csms.record("StatusNotification", payload)
         return call_result.StatusNotification()
 
+    @after(Action.status_notification)
+    def after_status(self, status: str, **_: Any) -> None:
+        # CircleLink answers a Preparing connector with a remote start of its own.
+        if status == "Preparing" and self.csms.remote_start_tag:
+            self.csms.spawn(self.remote_start(self.csms.remote_start_tag))
+
+    async def remote_start(self, id_tag: str, connector_id: int = 1) -> str:
+        result = await self.call(call.RemoteStartTransaction(id_tag=id_tag, connector_id=connector_id))
+        self.csms.remote_start_results.append(result.status)
+        return result.status
+
     @on(Action.start_transaction)
     async def on_start(self, **payload: Any) -> call_result.StartTransaction:
         self.csms.maybe_fail("StartTransaction")
@@ -98,6 +113,9 @@ class Csms:
         self.boot_status = "Accepted"
         self.boot_replies: list[tuple[str, int]] = []  # (status, interval) for the next boots, then boot_status
         self.id_tag_status = "Accepted"
+        self.remote_start_tag: str | None = REMOTE_TAG  # None: no remote start after Preparing
+        self.remote_start_results: list[str] = []
+        self._tasks: set[asyncio.Task] = set()
         self.last_tx = 0
         self._ws: web.WebSocketResponse | None = None
         self._runner: web.AppRunner | None = None
@@ -113,6 +131,9 @@ class Csms:
         return f"ws://127.0.0.1:{port}"
 
     async def stop(self) -> None:
+        for task in list(self._tasks):
+            task.cancel()
+        await asyncio.gather(*self._tasks, return_exceptions=True)
         if self._runner is not None:
             await self._runner.cleanup()
 
@@ -135,6 +156,11 @@ class Csms:
     async def drop(self) -> None:
         if self._ws is not None:
             await self._ws.close()
+
+    def spawn(self, coro: Any) -> None:
+        task = asyncio.get_running_loop().create_task(coro)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
 
     def record(self, action: str, payload: dict[str, Any]) -> None:
         self.messages.append((action, payload))

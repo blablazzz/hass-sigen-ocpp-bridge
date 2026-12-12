@@ -134,6 +134,43 @@ async def test_remote_commands_rejected(harness: Harness) -> None:
     assert (await cp.call(call.DataTransfer(vendor_id="v2c"))).status == "UnknownVendorId"
 
 
+async def test_remote_start_accepted_while_a_start_waits() -> None:
+    # CircleLink starts the transaction itself: RemoteStartTransaction with its own idTag.
+    csms = Csms()
+    csms.remote_start_tag = None
+    url = await csms.start()
+    waiting = {"value": False}
+    started: list[str] = []
+    async with aiohttp.ClientSession() as session:
+        link = OcppLink(
+            session,
+            url,
+            "CP-TEST",
+            BOOT,
+            Outbox(),
+            get_status=lambda: "Available",
+            get_meter_sample=lambda: None,
+            on_change=lambda: None,
+            on_ack=lambda message, result: None,
+            on_set_aside=lambda message: None,
+            can_remote_start=lambda: waiting["value"],
+            on_remote_start=started.append,
+            response_timeout=2,
+        )
+        link.start()
+        try:
+            await csms.wait_for(lambda: link.connected)
+            assert await csms.cp.remote_start("EARLY") == "Rejected"  # nothing waits to start
+            waiting["value"] = True
+            assert await csms.cp.remote_start("OTHER", connector_id=2) == "Rejected"  # one connector only
+            assert await csms.cp.remote_start("CL-TAG") == "Accepted"
+            await csms.wait_for(lambda: started)
+            assert started == ["CL-TAG"]
+        finally:
+            await link.stop()
+    await csms.stop()
+
+
 async def test_configuration(harness: Harness) -> None:
     cp, link = harness.csms.cp, harness.link
     result = await cp.call(call.GetConfiguration(key=["MeterValueSampleInterval", "Nope"]))

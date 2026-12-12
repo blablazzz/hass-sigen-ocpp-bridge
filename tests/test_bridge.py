@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import timedelta
 import json
 from unittest.mock import patch
@@ -19,7 +20,7 @@ from custom_components.ocpp_bridge.const import DOMAIN
 from custom_components.ocpp_bridge.diagnostics import async_get_config_entry_diagnostics
 
 from .conftest import CHARGING, CONNECTED, ENERGY, POWER, STATION, entry_data, set_source
-from .csms import Csms
+from .csms import REMOTE_TAG, Csms
 
 
 async def setup_bridge(hass: HomeAssistant, csms: Csms) -> MockConfigEntry:
@@ -55,7 +56,7 @@ async def test_full_session_reaches_backend(hass: HomeAssistant, enable_custom_i
     set_source(hass, connected=True)
     await csms.wait_for(lambda: csms.of("StartTransaction"))
     start = csms.of("StartTransaction")[0]
-    assert (start["connector_id"], start["id_tag"], start["meter_start"]) == (1, STATION, 555772)
+    assert (start["connector_id"], start["id_tag"], start["meter_start"]) == (1, REMOTE_TAG, 555772)
 
     set_source(hass, connected=True, charging=True, energy=1.25, power=3.2)
     set_source(hass, connected=True, charging=True, energy=None, power=None)  # a dropout
@@ -74,6 +75,7 @@ async def test_full_session_reaches_backend(hass: HomeAssistant, enable_custom_i
     await csms.wait_for(lambda: csms.of("StopTransaction"))
     stop = csms.of("StopTransaction")[0]
     assert (stop["transaction_id"], stop["meter_stop"], stop["reason"]) == (1, 558272, "EVDisconnected")
+    assert stop["id_tag"] == REMOTE_TAG
     assert bridge.register.value_wh == 558272
     await csms.wait_for(lambda: bridge.last_session and bridge.last_session["transaction_id"] == 1)
     await hass.async_block_till_done()
@@ -89,6 +91,65 @@ async def test_full_session_reaches_backend(hass: HomeAssistant, enable_custom_i
     await csms.wait_for(lambda: len(csms.of("StartTransaction")) == 2)
     assert csms.of("StartTransaction")[1]["meter_start"] == 558272
 
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+def connector_story(csms: Csms) -> list[str]:
+    """Statuses and StartTransaction in the order the backend received them."""
+    return [
+        p["status"] if action == "StatusNotification" else action
+        for action, p in csms.messages
+        if action in ("StatusNotification", "StartTransaction")
+    ]
+
+
+async def test_start_uses_backend_remote_start(hass: HomeAssistant, enable_custom_integrations: None, csms: Csms) -> None:
+    # 2026-12-12: CircleLink answered our own start Invalid, then sent a remote start with its idTag.
+    set_source(hass, connected=False)
+    entry = await setup_bridge(hass, csms)
+    set_source(hass, connected=True, charging=True, energy=0.0, power=3.0)  # both at once, as HA saw it
+    await csms.wait_for(lambda: csms.of("StartTransaction"))
+    assert csms.remote_start_results == ["Accepted"]
+    assert csms.of("StartTransaction")[0]["id_tag"] == REMOTE_TAG
+    await csms.wait_for(lambda: connector_story(csms)[-1] == "Charging")
+    assert connector_story(csms) == ["Available", "Preparing", "StartTransaction", "Charging"]
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_start_falls_back_to_station_name(
+    hass: HomeAssistant, enable_custom_integrations: None, csms: Csms
+) -> None:
+    csms.remote_start_tag = None  # the backend never starts the session itself
+    set_source(hass, connected=False)
+    entry = await setup_bridge(hass, csms)
+    set_source(hass, connected=True)
+    await csms.wait_for(lambda: "Preparing" in connector_story(csms))
+    await asyncio.sleep(0.2)
+    tick(entry, 10)
+    await hass.async_block_till_done()
+    assert not csms.of("StartTransaction")  # still waiting for a remote start
+    tick(entry, 31)
+    await csms.wait_for(lambda: csms.of("StartTransaction"))
+    assert csms.of("StartTransaction")[0]["id_tag"] == STATION
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_waiting_start_survives_restart(
+    hass: HomeAssistant, enable_custom_integrations: None, csms: Csms
+) -> None:
+    csms.remote_start_tag = None
+    set_source(hass, connected=False)
+    entry = await setup_bridge(hass, csms)
+    set_source(hass, connected=True)
+    await csms.wait_for(lambda: "Preparing" in connector_story(csms))
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    await csms.wait_for(lambda: entry.runtime_data.link.connected)
+    tick(entry, 31)
+    await csms.wait_for(lambda: csms.of("StartTransaction"))
+    await hass.async_block_till_done()
+    assert [p["id_tag"] for p in csms.of("StartTransaction")] == [STATION]
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 

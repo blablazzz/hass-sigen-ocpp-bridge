@@ -11,7 +11,7 @@
           "serial": "Charge point serial number (optional)"
         },
         "data_description": {
-          "id_tag": "Exactly as the station is named in the CircleLink app. It is sent as the idTag of every session.",
+          "id_tag": "Exactly as the station is named in the CircleLink app. CircleLink normally starts each session with an idTag of its own; this name is sent only if it does not.",
           "serial": "Sent in BootNotification only if filled in."
         }
       },
@@ -72,7 +72,7 @@
     },
     "id_tag_rejected": {
       "title": "The backend did not accept the idTag",
-      "description": "The backend answered {status} to the last session's idTag. The session was still reported. Check that the station name entered for this integration matches the CircleLink app exactly. To change it, remove the integration and add it again, entering the current Meter register as the starting meter reading."
+      "description": "The backend answered {status} to the last session's idTag. The session was still reported. This happens when CircleLink did not start the session itself and the station name was sent instead. If it repeats, check that the station name entered for this integration matches the CircleLink app exactly. To change it, remove the integration and add it again, entering the current Meter register as the starting meter reading."
     },
     "message_set_aside": {
       "title": "OCPP messages could not be delivered",
