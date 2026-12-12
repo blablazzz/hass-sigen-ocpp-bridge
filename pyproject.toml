@@ -1,0 +1,16 @@
+[project]
+name = "ocpp-bridge"
+version = "0.1.0"
+description = "Home Assistant integration that reports V2C Trydan sessions to an OCPP 1.6J backend (CircleLink)"
+requires-python = ">=3.14"
+
+[dependency-groups]
+test = [
+    "pytest-homeassistant-custom-component==0.13.375",
+    "ocpp==2.1.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

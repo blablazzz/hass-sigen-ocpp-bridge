@@ -1,0 +1,13 @@
+{
+  "domain": "ocpp_bridge",
+  "name": "OCPP Bridge",
+  "after_dependencies": ["v2c"],
+  "codeowners": [],
+  "config_flow": true,
+  "dependencies": [],
+  "documentation": "https://github.com/",
+  "integration_type": "device",
+  "iot_class": "cloud_push",
+  "requirements": ["ocpp==2.1.0"],
+  "version": "0.1.0"
+}

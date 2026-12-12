@@ -1,0 +1,117 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "OCPP backend",
+        "description": "Enter the OCPP URL, Charger ID and station name shown in the CircleLink app. Switch OCPP off on the charger itself first: only one connection can use a Charger ID.",
+        "data": {
+          "url": "OCPP URL",
+          "charger_id": "Charger ID",
+          "id_tag": "CircleLink station name",
+          "serial": "Charge point serial number (optional)"
+        },
+        "data_description": {
+          "id_tag": "Exactly as the station is named in the CircleLink app. It is sent as the idTag of every session.",
+          "serial": "Sent in BootNotification only if filled in."
+        }
+      },
+      "source": {
+        "title": "Charger data",
+        "description": "The V2C entities the sessions are read from, and the meter reading to start from.",
+        "data": {
+          "connected_entity": "Car connected",
+          "charging_entity": "Charging",
+          "energy_entity": "Session energy",
+          "power_entity": "Charge power",
+          "meter_start_kwh": "Starting meter reading"
+        },
+        "data_description": {
+          "meter_start_kwh": "The last \"Meter end\" shown in the CircleLink app, in kWh."
+        }
+      }
+    },
+    "error": {
+      "invalid_url": "The URL must start with ws:// or wss://.",
+      "invalid_charger_id": "Enter the Charger ID exactly as CircleLink shows it, without spaces or slashes.",
+      "id_tag_missing": "Enter the station name shown in the CircleLink app.",
+      "id_tag_too_long": "OCPP allows at most 20 characters for the idTag. Rename the station in the CircleLink app to 20 characters or fewer, then enter the new name here."
+    },
+    "abort": {
+      "already_configured": "This Charger ID is already set up."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "menu_options": {
+          "meter": "Set the meter reading",
+          "discard_queue": "Discard queued messages"
+        }
+      },
+      "meter": {
+        "title": "Meter reading",
+        "description": "Align with the last \"Meter end\" in the CircleLink app. It can only be raised, and only while no car is plugged in.",
+        "data": {
+          "meter_kwh": "Meter reading"
+        }
+      },
+      "discard_queue": {
+        "title": "Discard queued messages",
+        "description": "Drops {queued} queued and {set_aside} set-aside messages without sending them. Use this after restoring a Home Assistant backup, together with setting the meter reading."
+      }
+    },
+    "error": {
+      "session_open": "A session is open. Try again after the car has been unplugged.",
+      "meter_lower": "The meter reading cannot go down."
+    }
+  },
+  "issues": {
+    "offline": {
+      "title": "OCPP Bridge cannot reach the backend",
+      "description": "The bridge has not been connected for more than 30 minutes. Sessions are queued and will be sent when it reconnects. Last error: {error}"
+    },
+    "id_tag_rejected": {
+      "title": "The backend did not accept the idTag",
+      "description": "The backend answered {status} to the last session's idTag. The session was still reported. Check that the station name entered for this integration matches the CircleLink app exactly. To change it, remove the integration and add it again, entering the current Meter register as the starting meter reading."
+    },
+    "message_set_aside": {
+      "title": "OCPP messages could not be delivered",
+      "description": "{count} messages were refused or unanswered after several attempts and were set aside. They are kept in diagnostics."
+    },
+    "session_under_reported": {
+      "title": "A session may be under-reported",
+      "description": "Home Assistant was not running when a session ended ({end}). {energy} kWh was reported; energy charged while it was down may be missing."
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "ocpp_connected": {
+        "name": "OCPP connected"
+      }
+    },
+    "sensor": {
+      "meter_register": {
+        "name": "Meter register"
+      },
+      "session_energy": {
+        "name": "Session energy reported"
+      },
+      "last_session": {
+        "name": "Last session"
+      },
+      "connector_status": {
+        "name": "Connector status",
+        "state": {
+          "Available": "Available",
+          "Preparing": "Preparing",
+          "Charging": "Charging",
+          "SuspendedEV": "Suspended by car",
+          "Finishing": "Finishing"
+        }
+      },
+      "queued_messages": {
+        "name": "Queued messages"
+      }
+    }
+  }
+}
