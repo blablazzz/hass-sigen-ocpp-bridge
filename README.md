@@ -1,4 +1,4 @@
-# OCPP Bridge for Home Assistant
+# V2C Trydan OCPP Bridge for Home Assistant
 
 This integration reports your V2C Trydan's charging sessions to CircleLink (or any OCPP 1.6J backend) **from Home Assistant**, so the charger's own OCPP can stay off and the charger keeps its normal behaviour.
 
