@@ -1,6 +1,13 @@
 # V2C Trydan OCPP Bridge for Home Assistant
 
-This integration reports your V2C Trydan's charging sessions to CircleLink (or any OCPP 1.6J backend) **from Home Assistant**, so the charger's own OCPP can stay off and the charger keeps its normal behaviour.
+A V2C Trydan wallbox can be registered with **CircleLink**, a Lithuanian service that records home charging sessions over OCPP. For each kWh recorded, CircleLink pays a DAEI benefit of 3.9 ct, which is credited in the CircleLink app and paid out to a bank account.
+
+To report to CircleLink, the charger's own OCPP client has to be switched on. That changes how the charger behaves:
+- it always starts charging at maximum current;
+- the physical buttons stop working;
+- and so on.
+
+This integration lets the charger keep behaving normally, with its own OCPP **off**, while **Home Assistant** sends the charging sessions to CircleLink (or any OCPP 1.6J backend) in the charger's place.
 
 Home Assistant acts as a *virtual charge point*. It reads the sessions from the core V2C integration you already have, and sends StartTransaction, MeterValues and StopTransaction with a lifetime meter reading to CircleLink. Commands from the backend (remote start/stop, charging profiles, …) are answered but **never** passed to the charger.
 
