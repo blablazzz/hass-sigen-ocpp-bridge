@@ -54,8 +54,6 @@ Off, the bridge closes the connection to the backend and doesn't reconnect, also
 
 Disable the integration, then switch OCPP back on in the V2C app.
 
-**Ask CircleLink before you do this.** The charger's own OCPP meter appears not to advance while its OCPP is off. CircleLink's monthly history chained exactly, even through months when much of the charging went unreported. So after the bridge has been running, the charger would report a meter reading well below the bridge's last one, and CircleLink would see the meter go backwards.
-
 ## After restoring a Home Assistant backup
 
 The bridge's saved meter and queue go back to the time of the backup. To re-sync:
