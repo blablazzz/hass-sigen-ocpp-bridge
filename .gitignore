@@ -3,3 +3,10 @@ __pycache__/
 *.pyc
 .pytest_cache/
 .DS_Store
+
+# Kept locally, not published
+HANDOVER.md
+.claude/
+docs/superpowers/
+fixtures/
+tests/replay.py
