@@ -4,6 +4,8 @@ This integration reports your V2C Trydan's charging sessions to CircleLink (or a
 
 Home Assistant acts as a *virtual charge point*. It reads the sessions from the core V2C integration you already have, and sends StartTransaction, MeterValues and StopTransaction with a lifetime meter reading to CircleLink. Commands from the backend (remote start/stop, charging profiles, …) are answered but **never** passed to the charger.
 
+![How charging sessions reach CircleLink, before and after the bridge](docs/images/bridge-before-after.svg)
+
 ## What you get
 
 | Entity | Meaning |
