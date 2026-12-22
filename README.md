@@ -42,8 +42,8 @@ You need:
 |---|---|---|
 | OCPP URL | Your charger's OCPP details in CircleLink | `wss://ocpp.circlelink.app/` |
 | Charger ID | Same place as the URL | — |
-| Station name | The name of your charger in the app | `Home Trydan` |
-| Last **Meter end** | Your latest session in the charging history | `555.772 kWh` |
+| Station name | The name of your charger in the app | `My Trydan` |
+| Last **Meter end** | Your latest session in the charging history | `1234.567 kWh` |
 
 If the charger's own OCPP was set up before, the V2C app's OCPP settings show the same URL and Charger ID.
 

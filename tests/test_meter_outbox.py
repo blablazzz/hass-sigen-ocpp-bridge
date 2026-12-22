@@ -10,32 +10,32 @@ from custom_components.ocpp_bridge.outbox import Outbox
 
 def test_kwh_to_wh_rounds_to_integer_wh() -> None:
     assert kwh_to_wh(17.25) == 17250
-    assert kwh_to_wh(555.772) == 555772
+    assert kwh_to_wh(1234.567) == 1234567
     assert kwh_to_wh(0.07 + 17.18) == 17250
 
 
 def test_register_readings_and_commit() -> None:
-    register = MeterRegister(555772)
-    assert register.start_value() == 555772
-    assert register.reading(1.5) == 557272
-    assert register.commit(17.25) == 573022
-    assert register.value_wh == 573022
+    register = MeterRegister(1234567)
+    assert register.start_value() == 1234567
+    assert register.reading(1.5) == 1236067
+    assert register.commit(17.25) == 1251817
+    assert register.value_wh == 1251817
 
 
 def test_register_never_goes_down() -> None:
-    register = MeterRegister(555772)
+    register = MeterRegister(1234567)
     with pytest.raises(ValueError):
-        register.set(555771, session_active=False)
+        register.set(1234566, session_active=False)
     with pytest.raises(ValueError):
         register.commit(-0.01)
-    register.set(560000, session_active=False)
-    assert register.value_wh == 560000
+    register.set(1238795, session_active=False)
+    assert register.value_wh == 1238795
 
 
 def test_register_set_refused_during_session() -> None:
-    register = MeterRegister(555772)
+    register = MeterRegister(1234567)
     with pytest.raises(ValueError):
-        register.set(560000, session_active=True)
+        register.set(1238795, session_active=True)
 
 
 def test_outbox_is_fifo_and_keeps_ids_across_retries() -> None:

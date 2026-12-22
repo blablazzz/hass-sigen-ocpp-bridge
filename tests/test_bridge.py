@@ -57,7 +57,7 @@ async def test_full_session_reaches_backend(hass: HomeAssistant, enable_custom_i
     set_source(hass, connected=True)
     await csms.wait_for(lambda: csms.of("StartTransaction"))
     start = csms.of("StartTransaction")[0]
-    assert (start["connector_id"], start["id_tag"], start["meter_start"]) == (1, REMOTE_TAG, 555772)
+    assert (start["connector_id"], start["id_tag"], start["meter_start"]) == (1, REMOTE_TAG, 1234567)
 
     set_source(hass, connected=True, charging=True, energy=1.25, power=3.2)
     set_source(hass, connected=True, charging=True, energy=None, power=None)  # a dropout
@@ -66,7 +66,7 @@ async def test_full_session_reaches_backend(hass: HomeAssistant, enable_custom_i
     await csms.wait_for(lambda: csms.of("MeterValues"))
     meter = csms.of("MeterValues")[0]
     assert meter["transaction_id"] == 1
-    assert sampled(meter) == {"Energy.Active.Import.Register": "558272", "Power.Active.Import": "3200"}
+    assert sampled(meter) == {"Energy.Active.Import.Register": "1237067", "Power.Active.Import": "3200"}
 
     set_source(hass, connected=False)
     tick(entry, 30)
@@ -75,13 +75,13 @@ async def test_full_session_reaches_backend(hass: HomeAssistant, enable_custom_i
     tick(entry, 125)
     await csms.wait_for(lambda: csms.of("StopTransaction"))
     stop = csms.of("StopTransaction")[0]
-    assert (stop["transaction_id"], stop["meter_stop"], stop["reason"]) == (1, 558272, "EVDisconnected")
+    assert (stop["transaction_id"], stop["meter_stop"], stop["reason"]) == (1, 1237067, "EVDisconnected")
     assert stop["id_tag"] == REMOTE_TAG
-    assert bridge.register.value_wh == 558272
+    assert bridge.register.value_wh == 1237067
     await csms.wait_for(lambda: bridge.last_session and bridge.last_session["transaction_id"] == 1)
     await hass.async_block_till_done()
 
-    assert hass.states.get("sensor.ocpp_bridge_meter_register").state == "558.272"
+    assert hass.states.get("sensor.ocpp_bridge_meter_register").state == "1237.067"
     assert hass.states.get("sensor.ocpp_bridge_last_session").state == "2.5"
     assert hass.states.get("sensor.ocpp_bridge_connector_status").state == "Available"
     assert hass.states.get("binary_sensor.ocpp_bridge_ocpp_connected").state == "on"
@@ -90,7 +90,7 @@ async def test_full_session_reaches_backend(hass: HomeAssistant, enable_custom_i
 
     set_source(hass, connected=True)
     await csms.wait_for(lambda: len(csms.of("StartTransaction")) == 2)
-    assert csms.of("StartTransaction")[1]["meter_start"] == 558272
+    assert csms.of("StartTransaction")[1]["meter_start"] == 1237067
 
     assert await hass.config_entries.async_unload(entry.entry_id)
 
@@ -201,7 +201,7 @@ async def test_session_while_switched_off_is_not_reported(
     tick(entry, 125)
     await hass.async_block_till_done()
     # The charger's own meter moved on, so the register follows it.
-    assert bridge.register.value_wh == 555772 + 1500
+    assert bridge.register.value_wh == 1234567 + 1500
 
     await set_switch(hass, True)
     await csms.wait_for(lambda: bridge.link.connected)
@@ -210,7 +210,7 @@ async def test_session_while_switched_off_is_not_reported(
 
     set_source(hass, connected=True)  # the next session is reported from there
     await csms.wait_for(lambda: csms.of("StartTransaction"))
-    assert csms.of("StartTransaction")[0]["meter_start"] == 557272
+    assert csms.of("StartTransaction")[0]["meter_start"] == 1236067
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
@@ -236,7 +236,7 @@ async def test_reported_session_is_closed_after_switching_back_on(
     await set_switch(hass, True)
     await csms.wait_for(lambda: csms.of("StopTransaction"))
     stop = csms.of("StopTransaction")[0]
-    assert (stop["transaction_id"], stop["meter_stop"]) == (1, 557772)
+    assert (stop["transaction_id"], stop["meter_stop"]) == (1, 1236567)
     assert not csms.of("MeterValues")  # none were queued while off either
     assert await hass.config_entries.async_unload(entry.entry_id)
 
@@ -262,7 +262,7 @@ async def test_switching_off_drops_a_start_not_yet_sent(
     await asyncio.sleep(0.2)
     assert not csms.of("StartTransaction")
     assert not csms.of("StopTransaction")
-    assert bridge.register.value_wh == 555772 + 500
+    assert bridge.register.value_wh == 1234567 + 500
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
@@ -299,7 +299,7 @@ async def test_restart_mid_session_continues(hass: HomeAssistant, enable_custom_
     tick(entry, 125)
     await csms.wait_for(lambda: csms.of("StopTransaction"))
     assert len(csms.of("StartTransaction")) == 1
-    assert csms.of("StopTransaction")[0]["meter_stop"] == 555772 + 1500
+    assert csms.of("StopTransaction")[0]["meter_stop"] == 1234567 + 1500
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
@@ -310,7 +310,7 @@ async def test_diagnostics_redact_charger_id(hass: HomeAssistant, enable_custom_
     await csms.wait_for(lambda: csms.of("StartTransaction"))
     diagnostics = await async_get_config_entry_diagnostics(hass, entry)
     assert "CP-TEST" not in json.dumps(diagnostics)
-    assert diagnostics["register_wh"] == 555772
+    assert diagnostics["register_wh"] == 1234567
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
@@ -327,15 +327,15 @@ async def test_options_meter_rules(hass: HomeAssistant, enable_custom_integratio
 
     result = await set_meter(500.0)
     assert result["errors"] == {"base": "meter_lower"}
-    result = await set_meter(560.5)
+    result = await set_meter(1239.3)
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert bridge.register.value_wh == 560500
+    assert bridge.register.value_wh == 1239300
 
     set_source(hass, connected=True)
     await csms.wait_for(lambda: csms.of("StartTransaction"))
-    result = await set_meter(570.0)
+    result = await set_meter(1248.8)
     assert result["errors"] == {"base": "session_open"}
-    assert csms.of("StartTransaction")[0]["meter_start"] == 560500
+    assert csms.of("StartTransaction")[0]["meter_start"] == 1239300
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
@@ -343,7 +343,7 @@ async def test_options_discard_queue(hass: HomeAssistant, enable_custom_integrat
     set_source(hass, connected=False)
     entry = await setup_bridge(hass, csms)
     bridge = entry.runtime_data
-    bridge.outbox.put("StopTransaction", {"meter_stop": 1, "timestamp": "2026-11-01T00:00:00Z"}, "orphan")
+    bridge.outbox.put("StopTransaction", {"meter_stop": 1, "timestamp": "2026-01-15T00:00:00Z"}, "orphan")
     result = await hass.config_entries.options.async_init(entry.entry_id)
     result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "discard_queue"})
     assert result["type"] is FlowResultType.FORM
@@ -386,7 +386,7 @@ async def test_session_start_and_end_are_saved_at_once(
     set_source(hass, connected=False)
     tick(entry, 125)
     await hass.async_block_till_done()
-    assert hass_storage[key]["data"]["register_wh"] == 555772 + 2500
+    assert hass_storage[key]["data"]["register_wh"] == 1234567 + 2500
     assert hass_storage[key]["data"]["tracker"]["active"] is False
     assert await hass.config_entries.async_unload(entry.entry_id)
 
@@ -410,7 +410,7 @@ async def test_options_work_while_not_loaded(
     # The backup-recovery procedure disables the integration first.
     set_source(hass, connected=False)
     entry = await setup_bridge(hass, csms)
-    entry.runtime_data.outbox.put("StopTransaction", {"meter_stop": 1, "timestamp": "2026-11-01T00:00:00Z"}, "old")
+    entry.runtime_data.outbox.put("StopTransaction", {"meter_stop": 1, "timestamp": "2026-01-15T00:00:00Z"}, "old")
     assert await hass.config_entries.async_unload(entry.entry_id)
     assert entry.state is ConfigEntryState.NOT_LOADED
 
@@ -418,7 +418,7 @@ async def test_options_work_while_not_loaded(
     result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "meter"})
     result = await hass.config_entries.options.async_configure(result["flow_id"], {"meter_kwh": 500.0})
     assert result["errors"] == {"base": "meter_lower"}
-    result = await hass.config_entries.options.async_configure(result["flow_id"], {"meter_kwh": 560.5})
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"meter_kwh": 1239.3})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     result = await hass.config_entries.options.async_init(entry.entry_id)
     result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "discard_queue"})
@@ -427,6 +427,6 @@ async def test_options_work_while_not_loaded(
 
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
-    assert entry.runtime_data.register.value_wh == 560500
+    assert entry.runtime_data.register.value_wh == 1239300
     assert len(entry.runtime_data.outbox) == 0
     assert await hass.config_entries.async_unload(entry.entry_id)

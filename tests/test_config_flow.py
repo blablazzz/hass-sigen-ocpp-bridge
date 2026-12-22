@@ -64,7 +64,7 @@ async def test_flow_creates_entry(hass: HomeAssistant, enable_custom_integration
                 CONF_CHARGING: CHARGING,
                 CONF_ENERGY: ENERGY,
                 CONF_POWER: POWER,
-                CONF_METER_START: 555.772,
+                CONF_METER_START: 1234.567,
             },
         )
         await hass.async_block_till_done()
@@ -72,7 +72,7 @@ async def test_flow_creates_entry(hass: HomeAssistant, enable_custom_integration
     data = result["data"]
     assert data[CONF_CHARGER_ID] == "CP-TEST"
     assert data[CONF_ID_TAG] == STATION
-    assert data[CONF_METER_START] == 555.772
+    assert data[CONF_METER_START] == 1234.567
     entry = hass.config_entries.async_entries(DOMAIN)[0]
     assert entry.unique_id == _unique_id("CP-TEST")
     assert "CP-TEST" not in entry.unique_id

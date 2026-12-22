@@ -14,7 +14,7 @@ from custom_components.ocpp_bridge.session import (
     StatusChanged,
 )
 
-T0 = datetime.fromisoformat("2026-11-01T10:00:00+02:00")
+T0 = datetime.fromisoformat("2026-01-15T10:00:00+02:00")
 
 
 def at(seconds: float) -> datetime:

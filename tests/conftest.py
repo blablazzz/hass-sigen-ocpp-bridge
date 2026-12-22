@@ -26,7 +26,7 @@ CONNECTED = "binary_sensor.evse_test_connected"
 CHARGING = "binary_sensor.evse_test_charging"
 ENERGY = "sensor.evse_test_charge_energy"
 POWER = "sensor.evse_test_charge_power"
-STATION = "Home Trydan"  # the station name in the CircleLink app, sent as the idTag
+STATION = "My Trydan"  # the station name in the CircleLink app, sent as the idTag
 
 
 def set_source(
@@ -61,7 +61,7 @@ def entry_data(url: str) -> dict:
         CONF_CHARGING: CHARGING,
         CONF_ENERGY: ENERGY,
         CONF_POWER: POWER,
-        CONF_METER_START: 555.772,
+        CONF_METER_START: 1234.567,
     }
 
 

@@ -20,7 +20,7 @@ from .csms import Csms
 pytestmark = pytest.mark.usefixtures("socket_enabled")
 
 BOOT = {"charge_point_vendor": "V2C", "charge_point_model": "Trydan", "firmware_version": "2.5.1"}
-TS = "2026-11-01T09:42:27Z"
+TS = "2026-01-15T09:42:27Z"
 
 
 @dataclass
@@ -64,7 +64,7 @@ async def harness() -> AsyncIterator[Harness]:
     await csms.stop()
 
 
-def start_payload(meter_start: int = 555772) -> dict[str, Any]:
+def start_payload(meter_start: int = 1234567) -> dict[str, Any]:
     return {"connector_id": 1, "id_tag": "TAG", "meter_start": meter_start, "timestamp": TS}
 
 
@@ -94,7 +94,7 @@ async def test_transaction_flow_uses_real_transaction_id(harness: Harness) -> No
                 {
                     "timestamp": TS,
                     "sampled_value": [
-                        {"value": "556000", "measurand": "Energy.Active.Import.Register", "unit": "Wh"},
+                        {"value": "1234795", "measurand": "Energy.Active.Import.Register", "unit": "Wh"},
                         {"value": "3200", "measurand": "Power.Active.Import", "unit": "W"},
                     ],
                 }
@@ -102,16 +102,16 @@ async def test_transaction_flow_uses_real_transaction_id(harness: Harness) -> No
         },
         "s1",
     )
-    outbox.put("StopTransaction", {"meter_stop": 573022, "timestamp": TS, "reason": "EVDisconnected"}, "s1")
+    outbox.put("StopTransaction", {"meter_stop": 1251817, "timestamp": TS, "reason": "EVDisconnected"}, "s1")
     harness.link.kick()
     await csms.wait_for(lambda: csms.of("StopTransaction"))
 
-    assert csms.of("StartTransaction")[0]["meter_start"] == 555772
+    assert csms.of("StartTransaction")[0]["meter_start"] == 1234567
     meter = csms.of("MeterValues")[0]
     assert meter["transaction_id"] == 1
-    assert meter["meter_value"][0]["sampled_value"][0]["value"] == "556000"
+    assert meter["meter_value"][0]["sampled_value"][0]["value"] == "1234795"
     stop = csms.of("StopTransaction")[0]
-    assert (stop["transaction_id"], stop["meter_stop"], stop["reason"]) == (1, 573022, "EVDisconnected")
+    assert (stop["transaction_id"], stop["meter_stop"], stop["reason"]) == (1, 1251817, "EVDisconnected")
     assert len(outbox) == 0
     assert [m.action for m in harness.acks] == ["StartTransaction", "MeterValues", "StopTransaction"]
 
@@ -196,13 +196,13 @@ async def test_call_errors_set_aside_after_five_attempts(harness: Harness) -> No
     outbox, csms = harness.outbox, harness.csms
     csms.fail["StartTransaction"] = 5
     outbox.put("StartTransaction", start_payload(), "s1")
-    outbox.put("StopTransaction", {"meter_stop": 556000, "timestamp": TS}, "s1")
-    outbox.put("StartTransaction", start_payload(556000), "s2")
+    outbox.put("StopTransaction", {"meter_stop": 1234795, "timestamp": TS}, "s1")
+    outbox.put("StartTransaction", start_payload(1234795), "s2")
     harness.link.kick()
     await csms.wait_for(lambda: csms.of("StartTransaction"))
 
     assert [m.session_ref for m in outbox.set_aside] == ["s1", "s1"]
-    assert [p["meter_start"] for p in csms.of("StartTransaction")] == [556000]
+    assert [p["meter_start"] for p in csms.of("StartTransaction")] == [1234795]
     assert not csms.of("StopTransaction")
     assert harness.set_aside
 
