@@ -31,23 +31,60 @@ Repair issues appear in **Settings → System → Repairs** when:
 - messages had to be set aside;
 - a session may be under-reported because Home Assistant was down when it ended.
 
+## Before you start
+
+You need:
+- **Home Assistant** with the core **V2C** integration already set up for your Trydan. The bridge reads four of its entities: car connected, charging, charge energy and charge power.
+- **The V2C app**, to switch the charger's own OCPP off.
+- **Four values from the CircleLink app:**
+
+| Value | Where to find it | Example |
+|---|---|---|
+| OCPP URL | Your charger's OCPP details in CircleLink | `wss://ocpp.circlelink.app/` |
+| Charger ID | Same place as the URL | — |
+| Station name | The name of your charger in the app | `Home Trydan` |
+| Last **Meter end** | Your latest session in the charging history | `555.772 kWh` |
+
+If the charger's own OCPP was set up before, the V2C app's OCPP settings show the same URL and Charger ID.
+
+Keep the Charger ID private. CircleLink asks for no password, so anyone who knows it can report sessions as your charger.
+
 ## Install
 
-1. Copy `custom_components/ocpp_bridge/` to `/config/custom_components/ocpp_bridge/` on Home Assistant, using the File editor, Samba share, or Terminal & SSH App.
-2. Restart Home Assistant. It installs the `ocpp==2.1.0` library on first start.
+**With the Terminal & SSH app** (one command):
 
-## Switch over (do this with no car plugged in)
+```bash
+cd /tmp && curl -fsSL https://github.com/sannylabs/hass-v2c-ocpp-bridge/archive/refs/heads/main.tar.gz | tar -xz && mkdir -p /config/custom_components && rm -rf /config/custom_components/ocpp_bridge && cp -r hass-v2c-ocpp-bridge-main/custom_components/ocpp_bridge /config/custom_components/ && rm -rf hass-v2c-ocpp-bridge-main
+```
 
-1. In the CircleLink app, note the last **Meter end** (for example `555.772 kWh`), the **OCPP URL**, the **Charger ID** and the charger's **station name**.
-2. In the V2C app, **switch OCPP off** on the charger. Only one connection can use a Charger ID.
-3. In Home Assistant, go to **Settings → Devices & services → Add integration → OCPP Bridge**:
-   - **OCPP URL:** `wss://ocpp.circlelink.app/` (the default).
-   - **Charger ID:** as shown in the CircleLink app.
-   - **CircleLink station name:** exactly as the app shows it, at most 20 characters. It is a fallback: when the car is plugged in, CircleLink starts the session itself with an idTag of its own, and the bridge uses that one. The station name is sent only if no such start arrives within 30 s. If the name is longer, rename the station in the app first.
-   - The V2C entities are pre-filled. Check them.
-   - **Starting meter reading:** CircleLink's last Meter end.
-4. Check that `OCPP connected` turns on, and that CircleLink shows the station **Online**. CircleLink may first answer the connection with "Pending" and then ask the bridge to connect again; the bridge does so straight away.
-5. Do a short test charge. Compare the kWh CircleLink records with the V2C session energy and `Last session`.
+**Or by hand:** download this repository as a ZIP (**Code → Download ZIP**). Copy its `custom_components/ocpp_bridge` folder into `/config/custom_components/` on Home Assistant, using the Samba share or File editor app. Create `custom_components` if it doesn't exist.
+
+Then **restart Home Assistant**. On the first start it installs the `ocpp` library it needs.
+
+## Set up (with no car plugged in)
+
+1. In the **V2C app**, switch the charger's **OCPP off**. Only one connection can use a Charger ID: if both stay on, they keep pushing each other off.
+2. In Home Assistant, go to **Settings → Devices & services → Add integration** and search for **OCPP Bridge**.
+3. Fill in the first form, **OCPP backend**:
+
+   | Field | What to enter |
+   |---|---|
+   | OCPP URL | `wss://ocpp.circlelink.app/` (already filled in) |
+   | Charger ID | Exactly as CircleLink shows it |
+   | CircleLink station name | Exactly as the app shows it, at most 20 characters. If it is longer, rename the station in the app first. It is only a fallback: CircleLink normally starts each session with an idTag of its own. |
+   | Charge point serial number | Leave empty |
+
+4. Fill in the second form, **Charger data**:
+
+   | Field | What to enter |
+   |---|---|
+   | Car connected, Charging, Session energy, Charge power | Your V2C entities. They are usually filled in for you: check that they belong to your Trydan. |
+   | Starting meter reading | CircleLink's last **Meter end**, in kWh |
+
+   The starting meter reading matters. CircleLink counts each session as meter end minus meter start, so the reading must never go below what CircleLink last saw. You can raise it later under **Configure → Set the meter reading**, but never lower it.
+
+5. Within a few seconds, **OCPP connected** turns on, and CircleLink shows the station **Online**.
+6. Do a short test charge. When you unplug, the session is sent after about a minute. Compare the kWh in CircleLink with the bridge's **Last session** sensor.
 
 ### The OCPP connection switch
 
