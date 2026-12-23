@@ -5,11 +5,18 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import datetime, timedelta
 import logging
+import math
 from typing import Any
 import uuid
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN, UnitOfEnergy, UnitOfPower
+from homeassistant.const import (
+    EVENT_HOMEASSISTANT_STOP,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+    UnitOfEnergy,
+    UnitOfPower,
+)
 from homeassistant.core import CALLBACK_TYPE, Event, EventStateChangedData, HomeAssistant, State, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er, issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -19,13 +26,12 @@ from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_CHARGER_ID,
-    CONF_CHARGING,
-    CONF_CONNECTED,
     CONF_ENERGY,
     CONF_ID_TAG,
     CONF_METER_START,
     CONF_POWER,
     CONF_SERIAL,
+    CONF_STATE,
     CONF_URL,
     DOMAIN,
     ISSUE_ID_TAG_REJECTED,
@@ -39,7 +45,7 @@ from .const import (
     TICK_INTERVAL,
 )
 
-SAVE_REFRESH = timedelta(minutes=5)
+from . import sigen
 from .meter import MeterRegister, kwh_to_wh
 from .ocpp_link import OcppLink
 from .outbox import METER, START, STOP, Outbox, QueuedMessage
@@ -56,40 +62,43 @@ from .session import (
 
 _LOGGER = logging.getLogger(__name__)
 
+SAVE_REFRESH = timedelta(minutes=5)
+
 
 def _iso(ts: datetime) -> str:
     return dt_util.as_utc(ts).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
-def _as_bool(state: State | None) -> bool | None:
-    if state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
-        return None
-    return state.state == STATE_ON
+_TO_KILO = {
+    UnitOfEnergy.WATT_HOUR: 0.001,
+    UnitOfEnergy.MEGA_WATT_HOUR: 1000,
+    UnitOfPower.WATT: 0.001,
+    UnitOfPower.MEGA_WATT: 1000,
+}
 
 
-def _as_float(state: State | None, *, milli_unit: str) -> float | None:
-    """The value in k-units (kWh, kW); converts from Wh or W."""
+def _as_float(state: State | None) -> float | None:
+    """The value in k-units (kWh, kW), whichever unit the sensor is set to."""
     if state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
         return None
     try:
         value = float(state.state)
     except ValueError:
         return None
-    if state.attributes.get("unit_of_measurement") == milli_unit:
-        value /= 1000
-    return value
+    if not math.isfinite(value):
+        return None
+    return round(value * _TO_KILO.get(state.attributes.get("unit_of_measurement"), 1), 6)
 
 
 class OcppBridge:
-    """One virtual charge point, fed by the V2C entities of one charger."""
+    """One virtual charge point, fed by the entities of one Sigenergy AC charger."""
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         self.hass = hass
         self.entry = entry
         self._store = _store_for(hass, entry)
         self._entities = {
-            "connected": entry.data[CONF_CONNECTED],
-            "charging": entry.data[CONF_CHARGING],
+            "state": entry.data[CONF_STATE],
             "energy": entry.data[CONF_ENERGY],
             "power": entry.data[CONF_POWER],
         }
@@ -160,7 +169,13 @@ class OcppBridge:
             async_track_state_change_event(self.hass, list(self._entities.values()), self._on_state_event)
         )
         self._unsubs.append(async_track_time_interval(self.hass, self._on_tick, TICK_INTERVAL))
+        # On shutdown Home Assistant does not unload entries: save here, so that a
+        # plain restart is not mistaken for a long outage.
+        self._unsubs.append(self.hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, self._on_shutdown))
         self._process(self.tracker.update(self._reading(dt_util.utcnow())))
+
+    async def _on_shutdown(self, _: Event) -> None:
+        await self._store.async_save(self._data())
 
     async def async_stop(self) -> None:
         for unsub in self._unsubs:
@@ -229,30 +244,33 @@ class OcppBridge:
 
     # Readings
 
-    def _reading(self, ts: datetime, *, energy: bool = True) -> Reading:
-        """A snapshot of the source entities. Energy only when it is a new
-        observation: other entities' events repeat a stale value, which must
-        not count as a confirming reading for a reset."""
+    def _reading(self, ts: datetime, *, meter_is_new: bool = True) -> Reading:
+        """A snapshot of the source entities."""
         get = self.hass.states.get
-        power = _as_float(get(self._entities["power"]), milli_unit=UnitOfPower.WATT)
+        power = _as_float(get(self._entities["power"]))
+        source = get(self._entities["state"])
+        state = source.state if source else None
         if power is not None:
             self._power_kw = power
         return Reading(
             ts=ts,
-            connected=_as_bool(get(self._entities["connected"])),
-            charging=_as_bool(get(self._entities["charging"])),
-            energy_kwh=_as_float(get(self._entities["energy"]), milli_unit=UnitOfEnergy.WATT_HOUR) if energy else None,
+            connected=sigen.connected(state),
+            charging=sigen.charging(state),
+            meter_kwh=_as_float(get(self._entities["energy"])),
             power_kw=power,
+            meter_is_new=meter_is_new,
         )
 
     @callback
     def _on_state_event(self, event: Event[EventStateChangedData]) -> None:
         is_energy = event.data["entity_id"] == self._entities["energy"]
-        self._process(self.tracker.update(self._reading(event.time_fired, energy=is_energy)))
+        self._process(self.tracker.update(self._reading(event.time_fired, meter_is_new=is_energy)))
 
     @callback
     def _on_tick(self, now: datetime) -> None:
-        self._process(self.tracker.tick(now))
+        # Read again rather than only tick: it shows the meter is still being
+        # watched, which is what tells a steady meter from an outage.
+        self._process(self.tracker.update(self._reading(now, meter_is_new=False)))
         if self._pending_start is not None and (self._pending_until is None or now >= self._pending_until):
             # No remote start came: start with the configured idTag.
             self._release_start(self._id_tag)
@@ -481,11 +499,11 @@ class OcppBridge:
         return self._session_ref, payload
 
     def _boot_payload(self) -> dict[str, Any]:
-        boot: dict[str, Any] = {"charge_point_vendor": "V2C", "charge_point_model": "Trydan"}
+        boot: dict[str, Any] = {"charge_point_vendor": "Sigenergy", "charge_point_model": "AC Charger"}
         entity = er.async_get(self.hass).async_get(self._entities["energy"])
         if entity and entity.device_id and (device := dr.async_get(self.hass).async_get(entity.device_id)):
-            boot["charge_point_vendor"] = device.manufacturer or "V2C"
-            boot["charge_point_model"] = device.model or "Trydan"
+            boot["charge_point_vendor"] = (device.manufacturer or "Sigenergy")[:20]
+            boot["charge_point_model"] = (device.model or "AC Charger")[:20]
             if device.sw_version:
                 boot["firmware_version"] = device.sw_version
         if serial := self.entry.data.get(CONF_SERIAL):
@@ -544,6 +562,7 @@ class OcppBridge:
     def _tracker_fingerprint(self) -> dict[str, Any]:
         state = self.tracker.to_dict()
         state.pop("last_reading_at")
+        state.pop("meter_at")
         return state
 
     @callback

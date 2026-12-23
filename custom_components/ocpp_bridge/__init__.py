@@ -1,4 +1,4 @@
-"""OCPP Bridge: report V2C Trydan sessions to an OCPP 1.6J backend."""
+"""OCPP Bridge: report Sigenergy AC charger sessions to an OCPP 1.6J backend."""
 
 from __future__ import annotations
 

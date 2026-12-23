@@ -87,6 +87,9 @@ class _ChargePoint(ChargePoint):
         # is the only credential, so it never goes there.
         super().__init__("bridge", connection, response_timeout=response_timeout, logger=_FRAMES_LOGGER)
         self._link = link
+        # The library validates before it queues a call, so two quick status
+        # changes could swap places. This keeps them in order.
+        self.status_lock = asyncio.Lock()
 
     @on(Action.get_configuration)
     def on_get_configuration(self, key: list[str] | None = None, **_: Any) -> call_result.GetConfiguration:
@@ -294,14 +297,15 @@ class OcppLink:
         if not self.connected or cp is None:
             return  # sent again after the next BootNotification
         try:
-            await cp.call(
-                call.StatusNotification(
-                    connector_id=1,
-                    error_code=ChargePointErrorCode.no_error,
-                    status=status,
-                    timestamp=utc_now(),
+            async with cp.status_lock:
+                await cp.call(
+                    call.StatusNotification(
+                        connector_id=1,
+                        error_code=ChargePointErrorCode.no_error,
+                        status=status,
+                        timestamp=utc_now(),
+                    )
                 )
-            )
         except (TimeoutError, OCPPError, ConnectionError, aiohttp.ClientError) as err:
             _LOGGER.debug("StatusNotification not delivered: %s", self.redact(str(err)))
 

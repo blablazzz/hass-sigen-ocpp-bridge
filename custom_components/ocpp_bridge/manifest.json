@@ -1,13 +1,20 @@
 {
   "domain": "ocpp_bridge",
   "name": "OCPP Bridge",
-  "after_dependencies": ["v2c"],
-  "codeowners": [],
+  "after_dependencies": [
+    "sigen"
+  ],
+  "codeowners": [
+    "@blablazzz"
+  ],
   "config_flow": true,
   "dependencies": [],
-  "documentation": "https://github.com/",
+  "documentation": "https://github.com/blablazzz/hass-sigen-ocpp-bridge",
   "integration_type": "device",
   "iot_class": "cloud_push",
-  "requirements": ["ocpp==2.1.0"],
-  "version": "0.1.0"
+  "issue_tracker": "https://github.com/blablazzz/hass-sigen-ocpp-bridge/issues",
+  "requirements": [
+    "ocpp==2.1.0"
+  ],
+  "version": "0.2.1"
 }

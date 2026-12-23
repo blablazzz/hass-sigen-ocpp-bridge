@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "OCPP backend",
-        "description": "Enter the OCPP URL, Charger ID and station name shown in the CircleLink app. Switch OCPP off on the charger itself first: only one connection can use a Charger ID.",
+        "description": "Enter the OCPP URL, Charger ID and station name shown in the CircleLink app. If the charger itself was ever connected to CircleLink, remove that connection in the mySigen app first: only one connection can use a Charger ID.",
         "data": {
           "url": "OCPP URL",
           "charger_id": "Charger ID",
@@ -17,16 +17,17 @@
       },
       "source": {
         "title": "Charger data",
-        "description": "The V2C entities the sessions are read from, and the meter reading to start from.",
+        "description": "The Sigenergy AC charger entities the sessions are read from, and the meter reading to start from.",
         "data": {
-          "connected_entity": "Car connected",
-          "charging_entity": "Charging",
-          "energy_entity": "Session energy",
-          "power_entity": "Charge power",
+          "state_entity": "Charger state",
+          "energy_entity": "Lifetime energy",
+          "power_entity": "Charging power",
           "meter_start_kwh": "Starting meter reading"
         },
         "data_description": {
-          "meter_start_kwh": "The last \"Meter end\" shown in the CircleLink app, in kWh."
+          "state_entity": "The System state sensor, with states such as not_connected and charging.",
+          "energy_entity": "The Total energy consumed sensor: it counts up over the charger's whole life. A daily or monthly counter will not work.",
+          "meter_start_kwh": "For a station new to CircleLink, keep the charger's own reading. Otherwise it must be at least the last \"Meter end\" shown in the CircleLink app, in kWh."
         }
       }
     },
@@ -34,7 +35,8 @@
       "invalid_url": "The URL must start with ws:// or wss://.",
       "invalid_charger_id": "Enter the Charger ID exactly as CircleLink shows it, without spaces or slashes.",
       "id_tag_missing": "Enter the station name shown in the CircleLink app.",
-      "id_tag_too_long": "OCPP allows at most 20 characters for the idTag. Rename the station in the CircleLink app to 20 characters or fewer, then enter the new name here."
+      "id_tag_too_long": "OCPP allows at most 20 characters for the idTag. Rename the station in the CircleLink app to 20 characters or fewer, then enter the new name here.",
+      "not_a_sigen_state": "This is not the System state sensor of a Sigenergy AC charger, or it is unavailable right now."
     },
     "abort": {
       "already_configured": "This Charger ID is already set up."
@@ -79,8 +81,8 @@
       "description": "{count} messages were refused or unanswered after several attempts and were set aside. They are kept in diagnostics."
     },
     "session_under_reported": {
-      "title": "A session may be under-reported",
-      "description": "Home Assistant was not running when a session ended ({end}). {energy} kWh was reported; energy charged while it was down may be missing."
+      "title": "A session ended while Home Assistant was not running",
+      "description": "The session's {energy} kWh comes from the charger's lifetime meter, so no energy is missing. The reported end time ({end}) is when Home Assistant came back, and if the car was charged more than once meanwhile, those charges were reported as one session."
     }
   },
   "entity": {

@@ -11,16 +11,16 @@ from homeassistant.config_entries import ConfigEntry, ConfigEntryState, ConfigFl
 from homeassistant.core import callback
 from homeassistant.helpers import entity_registry as er, selector
 
-from .bridge import OcppBridge, async_load_stored, async_save_stored
+from . import sigen
+from .bridge import OcppBridge, _as_float, async_load_stored, async_save_stored
 from .const import (
     CONF_CHARGER_ID,
-    CONF_CHARGING,
-    CONF_CONNECTED,
     CONF_ENERGY,
     CONF_ID_TAG,
     CONF_METER_START,
     CONF_POWER,
     CONF_SERIAL,
+    CONF_STATE,
     CONF_URL,
     DEFAULT_URL,
     DOMAIN,
@@ -29,12 +29,12 @@ from .meter import kwh_to_wh
 
 ID_TAG_MAX = 20  # OCPP 1.6 IdToken is CiString20Type
 
-# V2C entity_id endings for each source, used to pre-fill the source step.
+# Unique ID endings the `sigen` integration gives its AC charger sensors. They
+# stay the same when an entity is renamed, unlike entity IDs.
 _SUFFIXES = {
-    CONF_CONNECTED: ("binary_sensor", "_connected"),
-    CONF_CHARGING: ("binary_sensor", "_charging"),
-    CONF_ENERGY: ("sensor", "_charge_energy"),
-    CONF_POWER: ("sensor", "_charge_power"),
+    CONF_STATE: "_ac_charger_system_state",
+    CONF_ENERGY: "_ac_charger_total_energy_consumed",
+    CONF_POWER: "_ac_charger_charging_power",
 }
 
 
@@ -95,41 +95,47 @@ class OcppBridgeConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
     async def async_step_source(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
         if user_input is not None:
-            return self.async_create_entry(title="OCPP Bridge", data={**self._data, **user_input})
+            state = self.hass.states.get(user_input[CONF_STATE])
+            if state is None or sigen.NOT_CONNECTED not in (state.attributes.get("options") or ()):
+                errors[CONF_STATE] = "not_a_sigen_state"
+            else:
+                return self.async_create_entry(title="OCPP Bridge", data={**self._data, **user_input})
 
         guesses = self._guess_entities()
 
-        def entity(key: str, domain: str, device_class: str | None = None) -> Any:
-            config = selector.EntitySelectorConfig(domain=domain, device_class=device_class)
-            marker = vol.Required(key, default=guesses[key]) if guesses.get(key) else vol.Required(key)
+        def entity(key: str, device_class: str) -> Any:
+            config = selector.EntitySelectorConfig(domain="sensor", device_class=device_class)
+            marker = vol.Required(key, default=guesses[key]) if key in guesses else vol.Required(key)
             return marker, selector.EntitySelector(config)
 
-        fields = dict(
-            [
-                entity(CONF_CONNECTED, "binary_sensor"),
-                entity(CONF_CHARGING, "binary_sensor"),
-                entity(CONF_ENERGY, "sensor", "energy"),
-                entity(CONF_POWER, "sensor", "power"),
-            ]
+        # The charger's own meter is the natural starting point for a station
+        # CircleLink has not seen a session from yet.
+        meter = _as_float(self.hass.states.get(guesses[CONF_ENERGY])) if CONF_ENERGY in guesses else None
+        meter_marker = (
+            vol.Required(CONF_METER_START) if meter is None else vol.Required(CONF_METER_START, default=meter)
         )
-        fields[vol.Required(CONF_METER_START)] = selector.NumberSelector(
+        fields = dict([entity(CONF_STATE, "enum"), entity(CONF_ENERGY, "energy"), entity(CONF_POWER, "power")])
+        fields[meter_marker] = selector.NumberSelector(
             selector.NumberSelectorConfig(
                 min=0, step=0.001, mode=selector.NumberSelectorMode.BOX, unit_of_measurement="kWh"
             )
         )
-        return self.async_show_form(step_id="source", data_schema=vol.Schema(fields))
+        return self.async_show_form(
+            step_id="source",
+            data_schema=self.add_suggested_values_to_schema(vol.Schema(fields), user_input),
+            errors=errors,
+        )
 
     def _guess_entities(self) -> dict[str, str]:
-        candidates = [e.entity_id for e in er.async_get(self.hass).entities.values() if e.platform == "v2c"]
-        candidates += self.hass.states.async_entity_ids(("binary_sensor", "sensor"))
-        guesses: dict[str, str] = {}
-        for key, (domain, suffix) in _SUFFIXES.items():
-            for entity_id in candidates:
-                if entity_id.startswith(f"{domain}.") and entity_id.endswith(suffix):
-                    guesses[key] = entity_id
-                    break
-        return guesses
+        entries = [e for e in er.async_get(self.hass).entities.values() if e.platform == "sigen" and not e.disabled_by]
+        return {
+            key: entry.entity_id
+            for key, suffix in _SUFFIXES.items()
+            for entry in reversed(entries)
+            if entry.unique_id.endswith(suffix)
+        }
 
 
 class OcppBridgeOptionsFlow(OptionsFlow):

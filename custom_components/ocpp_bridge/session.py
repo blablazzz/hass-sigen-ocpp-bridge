@@ -1,6 +1,8 @@
-"""Turn V2C readings into charging sessions.
+"""Turn Sigenergy AC charger readings into charging sessions.
 
-Pure logic, no Home Assistant imports. See the design doc §4.2 for the rules.
+Pure logic, no Home Assistant imports. The charger has no per-session counter,
+only a lifetime meter, so a session's energy is the lifetime meter now minus
+the lifetime meter just before the car was plugged in.
 """
 
 from __future__ import annotations
@@ -20,6 +22,13 @@ DEFAULT_NOISE_KWH = 0.02
 DEFAULT_CONFIRM = 2
 # A resume after a longer gap than this means HA was down, not just restarting.
 RESUME_GAP = timedelta(seconds=120)
+# If the meter was last seen longer ago than this when a session starts, what it
+# counted in between may belong to charges nobody watched: leave it out.
+STALE_METER = timedelta(minutes=15)
+# The meter cannot rise faster than the charger can charge (22 kW, with margin).
+# Anything above that is a bad reading, not energy.
+MAX_POWER_KW = 25.0
+JUMP_ALLOWANCE_KWH = 1.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,8 +38,11 @@ class Reading:
     ts: datetime
     connected: bool | None
     charging: bool | None
-    energy_kwh: float | None
+    meter_kwh: float | None  # the lifetime meter
     power_kw: float | None
+    # False when the meter value is a repeat, not a new state of its sensor.
+    # Repeats never count as confirming a meter reset.
+    meter_is_new: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,8 +55,8 @@ class SessionEnded:
     ts: datetime
     energy_kwh: float
     unplugged_at: datetime | None
-    # The session was closed from state seen after HA had been down,
-    # so energy charged while it was down may be missing.
+    # The unplug happened while HA was down: the energy is right (it comes from
+    # the lifetime meter), but the end time is when HA came back.
     resumed_gap: bool
 
 
@@ -82,8 +94,9 @@ class SessionTracker:
         s = state or {}
         self._active: bool = s.get("active", False)
         self._started_at = _dt(s.get("started_at"))
-        self._closed: float = s.get("closed_kwh", 0.0)
-        self._max: float = s.get("segment_max_kwh", 0.0)
+        self._meter: float | None = s.get("meter_kwh")
+        self._meter_at = _dt(s.get("meter_at"))
+        self._baseline: float | None = s.get("baseline_kwh")
         self._pending: list[float] = list(s.get("pending", []))
         self._unplugged_since = _dt(s.get("unplugged_since"))
         self._connected: bool | None = s.get("connected")
@@ -118,11 +131,14 @@ class SessionTracker:
     @property
     def energy_kwh(self) -> float:
         """Energy of the open session; it never goes down."""
-        return round(self._closed + self._max, 3) if self._active else 0.0
+        if not self._active or self._meter is None or self._baseline is None:
+            return 0.0
+        return round(self._meter - self._baseline, 3)
 
     @property
-    def closed_kwh(self) -> float:
-        return self._closed
+    def meter_kwh(self) -> float | None:
+        """The charger's lifetime meter, bad readings left out."""
+        return self._meter
 
     @property
     def resets(self) -> int:
@@ -136,8 +152,9 @@ class SessionTracker:
         return {
             "active": self._active,
             "started_at": _iso(self._started_at),
-            "closed_kwh": self._closed,
-            "segment_max_kwh": self._max,
+            "meter_kwh": self._meter,
+            "meter_at": _iso(self._meter_at),
+            "baseline_kwh": self._baseline,
             "pending": list(self._pending),
             "unplugged_since": _iso(self._unplugged_since),
             "connected": self._connected,
@@ -162,29 +179,28 @@ class SessionTracker:
         # so a re-plug now starts a new one instead of continuing the old one.
         events += self._check_end(r.ts)
 
+        meter_before = self._meter
+        stale = self._meter_at is None or r.ts - self._meter_at > STALE_METER
+        # Read in every state: the last energy of a session arrives just after
+        # the charger has already reported the unplug.
+        if r.meter_kwh is not None:
+            self._observe_meter(r.meter_kwh, r.ts, r.meter_is_new)
+
         if r.connected is True:
             self._unplugged_since = None
+            self._resuming = False
             if not self._active and self._connected is False:
-                events.append(self._start(r.ts))
+                if stale:
+                    meter_before = self._meter if r.meter_kwh is not None else None
+                events.append(self._start(r.ts, meter_before))
         elif r.connected is False:
             if self._unplugged_since is None:
                 self._unplugged_since = r.ts
-            # A drop to 0.0 at unplug is not a mid-session reset.
-            self._pending.clear()
             if self._resuming:
                 self._resuming = False
                 self._end_gap = gap
         if r.connected is not None:
             self._connected = r.connected
-
-        if self._active and self._connected and r.energy_kwh is not None:
-            if self._resuming:
-                self._resuming = False
-                if gap and r.energy_kwh < self._max - self._noise:
-                    # Unplugged and plugged in again while HA was down.
-                    events.append(self._end(r.ts, unplugged_at=None, gap=True))
-                    events.append(self._start(r.ts))
-            self._observe_energy(r.energy_kwh)
 
         if self._active and self._connected and self._charging:
             self._has_charged = True
@@ -196,31 +212,45 @@ class SessionTracker:
         """Close a session whose unplug debounce ran out with no new reading."""
         return self._check_end(now) + self._update_status(now)
 
-    def _observe_energy(self, value: float) -> None:
-        if self._pending:
-            if value >= self._max - self._noise:
-                # Back near the old maximum: the drop was a glitch.
-                self._pending.clear()
-                self._max = max(self._max, value)
-                return
-            self._pending.append(value)
-            if len(self._pending) > self._confirm:
-                self._closed = round(self._closed + self._max, 3)
-                self._max = max(self._pending)
-                self._pending.clear()
-                self._resets += 1
+    def _observe_meter(self, value: float, ts: datetime, is_new: bool) -> None:
+        if self._meter is None or self._meter_at is None:
+            self._accept_meter(value, ts)
             return
-        if value >= self._max - self._noise:
-            self._max = max(self._max, value)
-        else:
-            self._pending = [value]
+        hours = max((ts - self._meter_at).total_seconds(), 0.0) / 3600
+        highest = self._meter + JUMP_ALLOWANCE_KWH + MAX_POWER_KW * hours
+        if self._meter - self._noise <= value <= highest:
+            self._pending.clear()
+            if value <= self._meter and self._active and self._charging:
+                # Charging, yet the meter stands still: it may be frozen. Keep
+                # the time it last moved, so a later catch-up is believed.
+                return
+            self._accept_meter(max(value, self._meter), ts)
+            return
+        if not is_new:
+            return
+        if self._pending and not 0 <= value - self._pending[-1] <= JUMP_ALLOWANCE_KWH:
+            self._pending.clear()  # does not continue the previous odd reading
+        self._pending.append(value)
+        if len(self._pending) > self._confirm:
+            # The meter really counts from somewhere else now (reset, or a
+            # replaced charger). Go on from there; the step itself is not energy.
+            step = self._pending[0] - self._meter
+            if self._baseline is not None:
+                self._baseline += step
+            self._pending.clear()
+            self._resets += 1
+            self._accept_meter(value, ts)
 
-    def _start(self, ts: datetime) -> SessionStarted:
+    def _accept_meter(self, value: float, ts: datetime) -> None:
+        self._meter = value
+        self._meter_at = ts
+        if self._active and self._baseline is None:
+            self._baseline = value
+
+    def _start(self, ts: datetime, baseline: float | None) -> SessionStarted:
         self._active = True
         self._started_at = ts
-        self._closed = 0.0
-        self._max = 0.0
-        self._pending = []
+        self._baseline = baseline
         self._unplugged_since = None
         self._has_charged = False
         self._resets = 0
@@ -231,9 +261,7 @@ class SessionTracker:
         event = SessionEnded(ts, self.energy_kwh, unplugged_at, gap)
         self._active = False
         self._started_at = None
-        self._closed = 0.0
-        self._max = 0.0
-        self._pending = []
+        self._baseline = None
         self._has_charged = False
         self._end_gap = False
         return event
