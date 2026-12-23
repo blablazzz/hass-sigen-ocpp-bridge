@@ -7,7 +7,7 @@
 <text x="632" y="82" font-size="13" font-weight="normal" fill="#b3261e" text-anchor="start">✗  The charger's buttons stop working</text>
 <text x="632" y="106" font-size="13" font-weight="normal" fill="#b3261e" text-anchor="start">✗  The backend can send commands to the charger</text>
 <rect x="20" y="54" width="106" height="48" rx="8" fill="#fff" stroke="#555" stroke-width="1.5"/>
-<text x="73" y="74" font-size="14" font-weight="bold" fill="#222" text-anchor="middle">V2C Trydan</text>
+<text x="73" y="74" font-size="14" font-weight="bold" fill="#222" text-anchor="middle">Sigen EVAC</text>
 <text x="73" y="92" font-size="11" font-weight="bold" fill="#b3261e" text-anchor="middle">own OCPP: ON</text>
 <rect x="506" y="54" width="110" height="48" rx="8" fill="#e8f0fe" stroke="#4a7fd4" stroke-width="1.5"/>
 <text x="561" y="74" font-size="14" font-weight="bold" fill="#222" text-anchor="middle">CircleLink</text>
@@ -20,16 +20,16 @@
 <text x="632" y="208" font-size="13" font-weight="normal" fill="#1e7b34" text-anchor="start">✓  No backend command ever reaches the charger</text>
 <text x="632" y="232" font-size="13" font-weight="normal" fill="#1e7b34" text-anchor="start">✓  Sessions wait in a queue if the internet drops</text>
 <rect x="20" y="180" width="106" height="48" rx="8" fill="#fff" stroke="#555" stroke-width="1.5"/>
-<text x="73" y="200" font-size="14" font-weight="bold" fill="#222" text-anchor="middle">V2C Trydan</text>
-<text x="73" y="218" font-size="11" font-weight="bold" fill="#1e7b34" text-anchor="middle">own OCPP: OFF</text>
+<text x="73" y="200" font-size="14" font-weight="bold" fill="#222" text-anchor="middle">Sigen EVAC</text>
+<text x="73" y="218" font-size="11" font-weight="bold" fill="#1e7b34" text-anchor="middle">OCPP not used</text>
 <rect x="186" y="168" width="262" height="72" rx="8" fill="#fff" stroke="#555" stroke-width="1.5"/>
 <text x="196" y="182" font-size="10" font-weight="bold" fill="#555" text-anchor="start">Home Assistant</text>
 <rect x="196" y="188" width="120" height="32" rx="6" fill="#f6f6f6" stroke="#888" stroke-width="1.5"/>
-<text x="256" y="208" font-size="12" font-weight="bold" fill="#222" text-anchor="middle">V2C integration</text>
+<text x="256" y="208" font-size="12" font-weight="bold" fill="#222" text-anchor="middle">Sigen integration</text>
 <rect x="336" y="188" width="102" height="32" rx="6" fill="#eef6ff" stroke="#4a7fd4" stroke-width="1.5"/>
 <text x="387" y="208" font-size="12" font-weight="bold" fill="#222" text-anchor="middle">OCPP Bridge</text>
 <line x1="128" y1="204" x2="194" y2="204" stroke="#444" stroke-width="1.8" marker-end="url(#h)"/>
-<text x="157" y="198" font-size="10" font-weight="normal" fill="#555" text-anchor="middle">local API</text>
+<text x="157" y="198" font-size="10" font-weight="normal" fill="#555" text-anchor="middle">Modbus</text>
 <line x1="316" y1="204" x2="334" y2="204" stroke="#444" stroke-width="1.8" marker-end="url(#h)"/>
 <rect x="506" y="180" width="110" height="48" rx="8" fill="#e8f0fe" stroke="#4a7fd4" stroke-width="1.5"/>
 <text x="561" y="200" font-size="14" font-weight="bold" fill="#222" text-anchor="middle">CircleLink</text>
