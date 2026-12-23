@@ -1,7 +1,7 @@
 [project]
 name = "ocpp-bridge"
-version = "0.1.0"
-description = "Home Assistant integration that reports V2C Trydan sessions to an OCPP 1.6J backend (CircleLink)"
+version = "0.2.1"
+description = "Home Assistant integration that reports Sigenergy AC charger sessions to an OCPP 1.6J backend (CircleLink)"
 requires-python = ">=3.14"
 
 [dependency-groups]

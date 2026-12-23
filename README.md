@@ -1,15 +1,10 @@
-# V2C Trydan OCPP Bridge for Home Assistant
+# Sigenergy AC charger OCPP Bridge for Home Assistant
 
-A V2C Trydan wallbox can be registered with **CircleLink**, a Lithuanian service that records home charging sessions over OCPP. For each kWh recorded, CircleLink pays a DAEI benefit of 3.9 ct, which is credited in the CircleLink app and paid out to a bank account.
+Reports the charging sessions of a **Sigenergy AC charger (Sigen EVAC)** to **CircleLink**, a Lithuanian service that pays a DAEI benefit for home charging, or to any other OCPP 1.6J backend. The charger's own OCPP is not used, so it stays free for evcc or for the mySigen app.
 
-To report to CircleLink, the charger's own OCPP client has to be switched on. That changes how the charger behaves:
-- it always starts charging at maximum current;
-- the physical buttons stop working;
-- and so on.
+This is an adaptation of [sannylabs/hass-v2c-ocpp-bridge](https://github.com/sannylabs/hass-v2c-ocpp-bridge), which does the same for the V2C Trydan. The OCPP side is the same, apart from a fix that keeps quick status changes in order.
 
-This integration lets the charger keep behaving normally, with its own OCPP **off**, while **Home Assistant** sends the charging sessions to CircleLink (or any OCPP 1.6J backend) in the charger's place.
-
-Home Assistant acts as a *virtual charge point*. It reads the sessions from the core V2C integration you already have, and sends StartTransaction, MeterValues and StopTransaction with a lifetime meter reading to CircleLink. Commands from the backend (remote start/stop, charging profiles, …) are answered but **never** passed to the charger.
+Home Assistant acts as a *virtual charge point*. It reads the sessions from the `sigen` integration (Sigenergy Local Modbus) you already have, and sends StartTransaction, MeterValues and StopTransaction with a lifetime meter reading to CircleLink. Commands from the backend (remote start/stop, charging profiles, …) are answered but **never** passed to the charger.
 
 ![How charging sessions reach CircleLink, before and after the bridge](docs/images/bridge-before-after.svg)
 
@@ -29,41 +24,34 @@ Repair issues appear in **Settings → System → Repairs** when:
 - the backend has been unreachable for 30 minutes;
 - the idTag was not accepted;
 - messages had to be set aside;
-- a session may be under-reported because Home Assistant was down when it ended.
+- a session ended while Home Assistant was down, so its end time is approximate.
 
 ## Before you start
 
 You need:
-- **Home Assistant** with the core **V2C** integration already set up for your Trydan. The bridge reads four of its entities: car connected, charging, charge energy and charge power.
-- **The V2C app**, to switch the charger's own OCPP off.
+- **Home Assistant** with the **Sigenergy (`sigen`)** integration showing your AC charger. The bridge reads three of its sensors: *System state*, *Total energy consumed* and *Charging power*.
 - **Four values from the CircleLink app:**
 
 | Value | Where to find it | Example |
 |---|---|---|
 | OCPP URL | Your charger's OCPP details in CircleLink | `wss://ocpp.circlelink.app/` |
 | Charger ID | Same place as the URL | — |
-| Station name | The name of your charger in the app | `My Trydan` |
-| Last **Meter end** | Your latest session in the charging history | `1234.567 kWh` |
-
-If the charger's own OCPP was set up before, the V2C app's OCPP settings show the same URL and Charger ID.
+| Station name | The name of your charger in the app | `My Sigen EVAC` |
+| Last **Meter end** | Your latest session in the charging history. A new station has none. | `1234.567 kWh` |
 
 Keep the Charger ID private. CircleLink asks for no password, so anyone who knows it can report sessions as your charger.
 
 ## Install
 
-**With the Terminal & SSH app** (one command):
+**With the Marketplace (HACS):** add `https://github.com/blablazzz/hass-sigen-ocpp-bridge` as a custom repository of type *Integration*, then download it.
 
-```bash
-cd /tmp && curl -fsSL https://github.com/sannylabs/hass-v2c-ocpp-bridge/archive/refs/heads/main.tar.gz | tar -xz && mkdir -p /config/custom_components && rm -rf /config/custom_components/ocpp_bridge && cp -r hass-v2c-ocpp-bridge-main/custom_components/ocpp_bridge /config/custom_components/ && rm -rf hass-v2c-ocpp-bridge-main
-```
-
-**Or by hand:** download this repository as a ZIP (**Code → Download ZIP**). Copy its `custom_components/ocpp_bridge` folder into `/config/custom_components/` on Home Assistant, using the Samba share or File editor app. Create `custom_components` if it doesn't exist.
+**Or by hand:** copy the `custom_components/ocpp_bridge` folder into `/config/custom_components/` on Home Assistant, for example with the Filebrowser or File editor app or over SSH.
 
 Then **restart Home Assistant**. On the first start it installs the `ocpp` library it needs.
 
 ## Set up (with no car plugged in)
 
-1. In the **V2C app**, switch the charger's **OCPP off**. Only one connection can use a Charger ID: if both stay on, they keep pushing each other off.
+1. If the charger itself was ever connected to CircleLink, remove that connection. Only one connection can use a Charger ID: if both stay on, they keep pushing each other off. A connection from the charger to evcc is no problem.
 2. In Home Assistant, go to **Settings → Devices & services → Add integration** and search for **OCPP Bridge**.
 3. Fill in the first form, **OCPP backend**:
 
@@ -78,8 +66,8 @@ Then **restart Home Assistant**. On the first start it installs the `ocpp` libra
 
    | Field | What to enter |
    |---|---|
-   | Car connected, Charging, Session energy, Charge power | Your V2C entities. They are usually filled in for you: check that they belong to your Trydan. |
-   | Starting meter reading | CircleLink's last **Meter end**, in kWh |
+   | Charger state, Lifetime energy, Charging power | Filled in for you from the `sigen` integration. Check that they belong to your charger. |
+   | Starting meter reading | Filled in with the charger's own meter: keep it for a new station. If CircleLink already has sessions, enter its last **Meter end** if that is higher. |
 
    The starting meter reading matters. CircleLink counts each session as meter end minus meter start, so the reading must never go below what CircleLink last saw. You can raise it later under **Configure → Set the meter reading**, but never lower it.
 
@@ -89,14 +77,14 @@ Then **restart Home Assistant**. On the first start it installs the `ocpp` libra
 ### The OCPP connection switch
 
 Off, the bridge closes the connection to the backend and doesn't reconnect, also after a restart, until you switch it on again.
-- **A charge that starts while it is off is never reported.** That way nothing is counted twice if the charger's own OCPP reports it meanwhile. The meter register still moves on by that charge's energy, so the next reported session starts from the charger's real total.
+- **A charge that starts while it is off is never reported.** The meter register still moves on by that charge's energy, so the next reported session starts from the charger's real total.
 - A charge already reported as started is still closed: its StopTransaction is sent once the switch is back on. Meter values are not queued while off.
 - A charge whose start was still waiting for the backend's remote start is dropped, as if it had started while off.
 - No "can't connect" repair is raised while the switch is off.
 
 ## Rollback
 
-Disable the integration, then switch OCPP back on in the V2C app.
+Disable or delete the integration. Nothing on the charger was changed.
 
 ## After restoring a Home Assistant backup
 
@@ -108,10 +96,13 @@ The bridge's saved meter and queue go back to the time of the backup. To re-sync
 
 ## How sessions are counted
 
-- **A session** runs from plug-in to unplug. It ends after the car has been unplugged for 60 s. Brief `unavailable` readings never end a session.
-- **Noise:** a drop of up to 0.02 kWh in the V2C session energy is ignored.
-- **Resets:** a bigger drop, confirmed by two more readings, is a reset of the charger's counter. The energy before it is kept and added on.
-- **Meter register:** it only goes up. It advances by the session's energy when the session ends.
+- **A session** runs from plug-in to unplug. It ends after the car has been unplugged for 60 s. `unavailable`, `fault` and similar states never end a session.
+- **States:** `not_connected` is unplugged. `reserving`, `preparing`, `ev_ready` and `charging` are plugged in.
+- **Energy** is the charger's lifetime meter now, minus the meter just before plug-in. The last bit, which arrives just after the unplug, is included.
+- **Bad readings:** a drop, or a rise faster than 25 kW allows (plus 1 kWh), is ignored. If three new readings in a row agree on it, the meter was reset or replaced: counting goes on from there, and the step itself is not counted.
+- **Home Assistant down during a session:** no energy is lost, because the meter keeps counting. If the unplug was missed too, a repair notice says the end time is approximate.
+- **Home Assistant down for more than 15 minutes before a session:** energy charged meanwhile is *not* reported, because it cannot be tied to a session.
+- **Meter register:** what CircleLink sees. It only goes up, by the session's energy when the session ends.
 
 ## Development
 
