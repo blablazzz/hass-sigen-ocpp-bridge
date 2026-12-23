@@ -20,7 +20,7 @@ from homeassistant.util import dt as dt_util
 from custom_components.ocpp_bridge.const import DOMAIN, ISSUE_OFFLINE
 from custom_components.ocpp_bridge.diagnostics import async_get_config_entry_diagnostics
 
-from .conftest import CHARGING, CONNECTED, ENERGY, POWER, STATION, entry_data, set_source
+from .conftest import ENERGY, ENERGY_ATTRS, POWER, STATE, STATE_OPTIONS, STATION, entry_data, set_source
 from .csms import REMOTE_TAG, Csms
 
 
@@ -31,9 +31,6 @@ async def setup_bridge(hass: HomeAssistant, csms: Csms) -> MockConfigEntry:
     await hass.async_block_till_done()
     await csms.wait_for(lambda: entry.runtime_data.link.connected)
     return entry
-
-
-ENERGY_ATTRS = {"unit_of_measurement": "kWh", "device_class": "energy"}
 
 
 def tick(entry: MockConfigEntry, seconds: float) -> None:
@@ -68,7 +65,7 @@ async def test_full_session_reaches_backend(hass: HomeAssistant, enable_custom_i
     assert meter["transaction_id"] == 1
     assert sampled(meter) == {"Energy.Active.Import.Register": "1237067", "Power.Active.Import": "3200"}
 
-    set_source(hass, connected=False)
+    set_source(hass, connected=False, energy=2.5)
     tick(entry, 30)
     await hass.async_block_till_done()
     assert not csms.of("StopTransaction")  # still inside the unplug debounce
@@ -85,10 +82,11 @@ async def test_full_session_reaches_backend(hass: HomeAssistant, enable_custom_i
     assert hass.states.get("sensor.ocpp_bridge_last_session").state == "2.5"
     assert hass.states.get("sensor.ocpp_bridge_connector_status").state == "Available"
     assert hass.states.get("binary_sensor.ocpp_bridge_ocpp_connected").state == "on"
+    await csms.wait_for(lambda: csms.of("StatusNotification")[-1]["status"] == "Available")
     statuses = [p["status"] for p in csms.of("StatusNotification")]
     assert statuses[0] == "Available" and "Charging" in statuses and statuses[-1] == "Available"
 
-    set_source(hass, connected=True)
+    set_source(hass, connected=True, energy=2.5)
     await csms.wait_for(lambda: len(csms.of("StartTransaction")) == 2)
     assert csms.of("StartTransaction")[1]["meter_start"] == 1237067
 
@@ -197,7 +195,7 @@ async def test_session_while_switched_off_is_not_reported(
     tick(entry, 61)
     await hass.async_block_till_done()
     assert hass.states.get("sensor.ocpp_bridge_session_energy_reported").state == "0.0"
-    set_source(hass, connected=False)
+    set_source(hass, connected=False, energy=1.5)
     tick(entry, 125)
     await hass.async_block_till_done()
     # The charger's own meter moved on, so the register follows it.
@@ -208,7 +206,7 @@ async def test_session_while_switched_off_is_not_reported(
     await asyncio.sleep(0.2)
     assert not any(csms.of(a) for a in ("StartTransaction", "MeterValues", "StopTransaction"))
 
-    set_source(hass, connected=True)  # the next session is reported from there
+    set_source(hass, connected=True, energy=1.5)  # the next session is reported from there
     await csms.wait_for(lambda: csms.of("StartTransaction"))
     assert csms.of("StartTransaction")[0]["meter_start"] == 1236067
     assert await hass.config_entries.async_unload(entry.entry_id)
@@ -227,7 +225,7 @@ async def test_reported_session_is_closed_after_switching_back_on(
     await set_switch(hass, False)
     set_source(hass, connected=True, charging=True, energy=2.0, power=3.0)
     tick(entry, 400)
-    set_source(hass, connected=False)
+    set_source(hass, connected=False, energy=2.0)
     tick(entry, 125)
     await hass.async_block_till_done()
     assert not csms.of("StopTransaction")
@@ -256,7 +254,7 @@ async def test_switching_off_drops_a_start_not_yet_sent(
     await csms.wait_for(lambda: bridge.link.connected)
     tick(entry, 31)
     set_source(hass, connected=True, charging=True, energy=0.5, power=3.0)
-    set_source(hass, connected=False)
+    set_source(hass, connected=False, energy=0.5)
     tick(entry, 125)
     await hass.async_block_till_done()
     await asyncio.sleep(0.2)
@@ -295,7 +293,7 @@ async def test_restart_mid_session_continues(hass: HomeAssistant, enable_custom_
     await csms.wait_for(lambda: bridge.link.connected)
     assert bridge.tracker.active
 
-    set_source(hass, connected=False)
+    set_source(hass, connected=False, energy=1.5)
     tick(entry, 125)
     await csms.wait_for(lambda: csms.of("StopTransaction"))
     assert len(csms.of("StartTransaction")) == 1
@@ -353,23 +351,75 @@ async def test_options_discard_queue(hass: HomeAssistant, enable_custom_integrat
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
-async def test_glitch_after_dropout_not_double_counted(
+async def test_glitch_after_dropout_not_counted(
     hass: HomeAssistant, enable_custom_integrations: None, csms: Csms
 ) -> None:
-    # Stale energy values on other entities' events must not confirm a reset.
     set_source(hass, connected=False)
     entry = await setup_bridge(hass, csms)
     bridge = entry.runtime_data
-    set_source(hass, connected=True, charging=True, energy=0.0, power=3.0)
-    hass.states.async_set(ENERGY, "5.0", ENERGY_ATTRS)
-    set_source(hass, connected=None, charging=None, energy=None, power=None)  # dropout
-    hass.states.async_set(ENERGY, "4.0", ENERGY_ATTRS)  # a glitch value comes back first
-    hass.states.async_set(CONNECTED, "on")
-    hass.states.async_set(CHARGING, "on")
-    hass.states.async_set(POWER, "3.0", {"unit_of_measurement": "kW"})
-    hass.states.async_set(ENERGY, "5.01", ENERGY_ATTRS)
+    set_source(hass, connected=True, charging=True, energy=5.0, power=3.0)
+    set_source(hass, connected=None, energy=None, power=None)  # dropout
+    hass.states.async_set(ENERGY, "0.0", ENERGY_ATTRS)  # a glitch value comes back first
+    for i in range(6):  # other entities' events repeat it: that must not confirm a reset
+        hass.states.async_set(POWER, str(3 + i / 10), {"unit_of_measurement": "kW"})
+    tick(entry, 5)
+    set_source(hass, connected=True, charging=True, energy=5.01, power=3.0)
     assert bridge.tracker.resets == 0
     assert bridge.tracker.energy_kwh == pytest.approx(5.01)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_last_energy_arrives_after_unplug(
+    hass: HomeAssistant, enable_custom_integrations: None, csms: Csms
+) -> None:
+    # Seen 2026-12-22: not_connected was written 0.5 ms before the last 0.01 kWh.
+    set_source(hass, connected=False)
+    entry = await setup_bridge(hass, csms)
+    set_source(hass, connected=True, charging=True, energy=3.0, power=11.0)
+    set_source(hass, connected=False, energy=3.01)
+    tick(entry, 125)
+    await csms.wait_for(lambda: csms.of("StopTransaction"))
+    assert csms.of("StopTransaction")[0]["meter_stop"] == 1234567 + 3010
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_meter_unit_can_be_changed(hass: HomeAssistant, enable_custom_integrations: None, csms: Csms) -> None:
+    set_source(hass, connected=False)
+    entry = await setup_bridge(hass, csms)
+    set_source(hass, connected=True, charging=True, energy=1.0)
+    hass.states.async_set(ENERGY, "2.0025", {"unit_of_measurement": "MWh", "device_class": "energy"})
+    assert entry.runtime_data.tracker.energy_kwh == pytest.approx(2.5)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_fault_does_not_end_session(hass: HomeAssistant, enable_custom_integrations: None, csms: Csms) -> None:
+    set_source(hass, connected=False)
+    entry = await setup_bridge(hass, csms)
+    set_source(hass, connected=True, charging=True, energy=1.0)
+    hass.states.async_set(STATE, "fault", {"options": STATE_OPTIONS})
+    tick(entry, 600)
+    assert entry.runtime_data.tracker.active
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_state_is_saved_on_shutdown(
+    hass: HomeAssistant, enable_custom_integrations: None, csms: Csms, hass_storage: dict
+) -> None:
+    set_source(hass, connected=False)
+    entry = await setup_bridge(hass, csms)
+    before = entry.runtime_data.tracker.to_dict()["last_reading_at"]
+    tick(entry, 100)
+    hass.bus.async_fire("homeassistant_stop")
+    await hass.async_block_till_done()
+    assert hass_storage[f"{DOMAIN}.{entry.entry_id}"]["data"]["tracker"]["last_reading_at"] > before
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_boot_names_the_real_charger(hass: HomeAssistant, enable_custom_integrations: None, csms: Csms) -> None:
+    set_source(hass, connected=False)
+    entry = await setup_bridge(hass, csms)
+    boot = csms.of("BootNotification")[0]
+    assert (boot["charge_point_vendor"], boot["charge_point_model"]) == ("Sigenergy", "AC Charger")
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
@@ -383,7 +433,7 @@ async def test_session_start_and_end_are_saved_at_once(
     await hass.async_block_till_done()
     assert hass_storage[key]["data"]["tracker"]["active"] is True
     assert hass_storage[key]["data"]["session_ref"]
-    set_source(hass, connected=False)
+    set_source(hass, connected=False, energy=2.5)
     tick(entry, 125)
     await hass.async_block_till_done()
     assert hass_storage[key]["data"]["register_wh"] == 1234567 + 2500

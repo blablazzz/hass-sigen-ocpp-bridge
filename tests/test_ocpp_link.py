@@ -19,7 +19,7 @@ from .csms import Csms
 # Only the local test backend on 127.0.0.1 is used.
 pytestmark = pytest.mark.usefixtures("socket_enabled")
 
-BOOT = {"charge_point_vendor": "V2C", "charge_point_model": "Trydan", "firmware_version": "2.5.1"}
+BOOT = {"charge_point_vendor": "Sigenergy", "charge_point_model": "AC Charger", "firmware_version": "2.5.1"}
 TS = "2026-01-15T09:42:27Z"
 
 
@@ -75,8 +75,8 @@ async def test_boot_and_status(harness: Harness) -> None:
     assert csms.protocol == "ocpp1.6"
     boot = csms.of("BootNotification")[0]
     assert (boot["charge_point_vendor"], boot["charge_point_model"], boot["firmware_version"]) == (
-        "V2C",
-        "Trydan",
+        "Sigenergy",
+        "AC Charger",
         "2.5.1",
     )
     status = csms.of("StatusNotification")[0]
@@ -112,7 +112,7 @@ async def test_transaction_flow_uses_real_transaction_id(harness: Harness) -> No
     assert meter["meter_value"][0]["sampled_value"][0]["value"] == "1234795"
     stop = csms.of("StopTransaction")[0]
     assert (stop["transaction_id"], stop["meter_stop"], stop["reason"]) == (1, 1251817, "EVDisconnected")
-    assert len(outbox) == 0
+    await csms.wait_for(lambda: len(outbox) == 0)  # the reply to the stop
     assert [m.action for m in harness.acks] == ["StartTransaction", "MeterValues", "StopTransaction"]
 
 
@@ -131,7 +131,7 @@ async def test_remote_commands_rejected(harness: Harness) -> None:
     }
     result = await cp.call(call.SetChargingProfile(connector_id=1, cs_charging_profiles=profile))
     assert result.status == "Rejected"
-    assert (await cp.call(call.DataTransfer(vendor_id="v2c"))).status == "UnknownVendorId"
+    assert (await cp.call(call.DataTransfer(vendor_id="sigenergy"))).status == "UnknownVendorId"
 
 
 async def test_remote_start_accepted_while_a_start_waits() -> None:
@@ -232,8 +232,15 @@ async def test_queued_while_offline_then_delivered(harness: Harness) -> None:
     outbox.put("StartTransaction", start_payload(), "s1")
     link.kick()
     await csms.wait_for(lambda: csms.of("StartTransaction"))
+    await csms.wait_for(lambda: outbox.transaction_id("s1") == 1)
     assert outbox.set_aside == []
-    assert outbox.transaction_id("s1") == 1
+
+
+async def test_quick_status_changes_stay_in_order(harness: Harness) -> None:
+    wanted = ["Preparing", "Charging", "Finishing", "Available"] * 5
+    before = len(harness.csms.of("StatusNotification"))
+    await asyncio.gather(*(harness.link.send_status(status) for status in wanted))
+    assert [p["status"] for p in harness.csms.of("StatusNotification")][before:] == wanted
 
 
 def bare_link(session: aiohttp.ClientSession, url: str, outbox: Outbox, **kwargs: Any) -> OcppLink:

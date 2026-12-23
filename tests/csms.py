@@ -72,7 +72,10 @@ class CentralChargePoint(ChargePoint):
             self.csms.spawn(self.remote_start(self.csms.remote_start_tag))
 
     async def remote_start(self, id_tag: str, connector_id: int = 1) -> str:
-        result = await self.call(call.RemoteStartTransaction(id_tag=id_tag, connector_id=connector_id))
+        try:
+            result = await self.call(call.RemoteStartTransaction(id_tag=id_tag, connector_id=connector_id))
+        except ConnectionError:
+            return "Disconnected"  # the test ended meanwhile
         self.csms.remote_start_results.append(result.status)
         return result.status
 
